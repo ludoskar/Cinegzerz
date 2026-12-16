@@ -94,6 +94,12 @@ Deno.serve(async (req) => {
         .map((f: any) => ({ id: f.id, title: f.title, year: year(f.release_date), genres: f.genre_ids ?? [], poster: f.poster_path ? IMG + 'w92' + f.poster_path : null }));
       return json({ results }, 200, 3600);
     }
+    if (a === 'banner') {
+      // a handful of trending film stills for the home screen (no titles shown)
+      const res = await tmdb('/trending/movie/week');
+      const images = (res.results ?? []).filter((f: any) => f.backdrop_path).slice(0, 16).map((f: any) => IMG + 'w780' + f.backdrop_path);
+      return json({ images }, 200, 21600);
+    }
     if (a === 'rounds') {
       const d = u.searchParams.get('d') ?? 'normal';
       const n = Math.min(10, Math.max(1, parseInt(u.searchParams.get('n') ?? '5')));

@@ -799,7 +799,8 @@ async function refreshGuesses() {
 }
 function paintOpps() {
   const done = new Set(roundGuesses.map((x) => x.user_id));
-  $('opps').innerHTML = players.filter((p) => p.user_id !== me?.id).map((p) => `<div>${esc(p.profiles?.username)} ${done.has(p.user_id) ? '<b>✓ locked</b>' : '<i>thinking…</i>'}</div>`).join('');
+  g.totals ??= {};
+  $('opps').innerHTML = players.filter((p) => p.user_id !== me?.id).map((p) => `<div class="opp">${avatar({ username: p.profiles?.username, avatar_url: p.profiles?.avatar_url })}<div><span>${esc(p.profiles?.username)}</span><b>${fmt(g.totals[p.user_id] || 0)}</b></div><i class="${done.has(p.user_id) ? 'ok' : ''}">${done.has(p.user_id) ? '✓' : '…'}</i></div>`).join('');
 }
 async function watchMatch() {
   if (chan) sb.removeChannel(chan);
@@ -822,7 +823,7 @@ function onMatch(m) {
   if (!g?.multi) return;
   const prevRound = g.match?.cur_round;
   g.match = { ...g.match, ...m };
-  if (m.status === 'done') { if (!g.final) finalScreen(); return; }
+  if (m.status === 'done') { if (!g.final) { $('waitBox').hidden = true; finalScreen(); } return; }
   if (m.cur_round && m.cur_round !== prevRound && m.cur_round - 1 > g.i) {
     if (g.revealing) { g.pendingRound = m.cur_round; return; }
     g.i = m.cur_round - 1; roundGuesses = []; loadRound();
@@ -894,6 +895,8 @@ async function showRoundReveal() {
   box.querySelectorAll('.mp-p small').forEach((el) => countUp(el, +el.dataset.total, 700, false));
   await sleep(2600);
   box.hidden = true;
+  g.totals ??= {};
+  players.forEach((p) => { const gu = G[p.user_id]; g.totals[p.user_id] = (g.totals[p.user_id] || 0) + (gu ? gu.film_pts + gu.year_pts : 0); });
   $('scoreLbl').textContent = fmt(players.find((p) => p.user_id === me?.id)?.score ?? g.score);
 }
 async function finalScreen() {
@@ -904,7 +907,8 @@ async function finalScreen() {
   const win = ps[0], tie = ps[1] && ps[1].score === win.score;
   $('resTitle').textContent = g.mode === 'ranked' ? 'Ranked 1v1' : 'Room results';
   $('resTotal').textContent = fmt(ps.find((p) => p.user_id === me?.id)?.score ?? g.score);
-  $('resMsg').innerHTML = tie ? '<span class="victory">Draw!</span>' : `<span class="victory">Victory: ${esc(win.profiles?.username)}${win.user_id === me?.id ? ' 🏆' : ''}</span>`;
+  const why = g.match?.ended_reason ? `<span class="muted">${esc(g.match.ended_reason)}</span>` : '';
+  $('resMsg').innerHTML = why + (tie ? '<span class="victory">Draw!</span>' : `<span class="victory">Victory: ${esc(win.profiles?.username)}${win.user_id === me?.id ? ' 🏆' : ''}</span>`);
   $('resBoard').innerHTML = ps.map((p, i) => {
     const d = p.elo_change == null ? '' : `<span class="d ${p.elo_change >= 0 ? 'up' : 'down'}">${p.elo_change >= 0 ? '+' : ''}${p.elo_change} MMR</span>`;
     return `<li class="${p.user_id === me?.id ? 'me' : ''}"><span>${i + 1}. ${esc(p.profiles?.username)}</span><b>${fmt(p.score)}${d}</b></li>`;
@@ -969,5 +973,16 @@ $('againBtn').onclick = async () => {
 };
 $('homeBtn').onclick = home;
 
+// home: two rows of film stills drifting behind the title
+(async () => {
+  try {
+    const { images } = await api({ a: 'banner' });
+    if (!images?.length) return;
+    const half = Math.ceil(images.length / 2);
+    const row = (list) => { const h = list.map((u) => `<img src="${esc(u)}" alt="" loading="lazy">`).join(''); return h + h; };
+    $('mq1').innerHTML = row(images.slice(0, half)); $('mq2').innerHTML = row(images.slice(half));
+    $('marquee').classList.add('on');
+  } catch {}
+})();
 show(location.hash === '#friends' ? 'tab-friends' : 'tab-play');
 }
