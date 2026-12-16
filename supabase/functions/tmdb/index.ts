@@ -48,6 +48,22 @@ async function wikidataIds(q: string): Promise<number[]> {
   } catch (e) { wdErr = String(e); return []; }
 }
 
+// title matching: accents, punctuation and leading articles don't count
+const norm = (t?: string) => (t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ')
+  .split(/\s+/).filter(Boolean).filter((w, i) => !(i === 0 && ['le', 'la', 'les', 'l', 'the', 'a', 'an', 'un', 'une'].includes(w))).join(' ');
+function matchScore(q: string, titles: (string | undefined)[]) {
+  const nq = norm(q); if (!nq) return 0;
+  const qw = nq.split(' ');
+  let best = 0;
+  for (const t of titles) {
+    const nt = norm(t); if (!nt) continue;
+    if (nt === nq) best = Math.max(best, 5000);
+    else if (nt.startsWith(nq + ' ') || nt.startsWith(nq)) best = Math.max(best, 3000 - Math.min(1500, (nt.length - nq.length) * 40));
+    else if (qw.every((w) => nt.split(' ').some((x) => x.startsWith(w)))) best = Math.max(best, 800);
+  }
+  return best;
+}
+
 const rnd = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
 const year = (d?: string) => (d ? parseInt(d.slice(0, 4)) : null);
 
@@ -143,14 +159,14 @@ Deno.serve(async (req) => {
       ]);
       enX.forEach((f: any, i: number) => {
         if (!f) return;
-        byId.set(f.id, { ...f, genre_ids: (f.genres ?? []).map((g: any) => g.id), en_title: f.title, fr_title: frX[i]?.title, boost: 1 });
+        byId.set(f.id, { ...f, genre_ids: (f.genres ?? []).map((g: any) => g.id), en_title: f.title, fr_title: frX[i]?.title });
       });
-      for (const id of wd) { const f = byId.get(id); if (f) f.boost = 1; }
+      for (const f of byId.values()) f.rank = matchScore(q, [f.en_title, f.fr_title, f.original_title]) + Math.min(2000, (f.vote_count ?? 0) * 0.08) + (f.popularity ?? 0);
       const all = [...byId.values()];
       const results = all
         .filter((f: any) => f.release_date)
         .filter((f: any) => (f.vote_count ?? 0) >= 25 || all.filter((x: any) => (x.vote_count ?? 0) >= 25).length < 3)
-        .sort((x: any, y: any) => (y.boost ? 1e4 : 0) + (y.vote_count ?? 0) * 0.002 + (y.popularity ?? 0) - ((x.boost ? 1e4 : 0) + (x.vote_count ?? 0) * 0.002 + (x.popularity ?? 0)))
+        .sort((x: any, y: any) => y.rank - x.rank)
         .slice(0, 8)
         .map((f: any) => ({
           id: f.id, title: f.en_title, alt: f.fr_title && f.fr_title !== f.en_title ? f.fr_title : null,

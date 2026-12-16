@@ -773,7 +773,7 @@ function lockIn(timeout = false) {
     return;
   }
   $('rvRound').textContent = (timeout ? "Time's up · " : '') + 'Round ' + (g.i + 1);
-  $('rvTitle').textContent = r.title; $('rvYear').textContent = r.year; $('rvImg').src = r.thumb || r.image;
+  $('rvTitle').textContent = r.title; $('rvYear').textContent = r.year; $('rvImg').src = r.image;
   $('rvFilm').textContent = pick ? pick.title : 'No guess';
   $('rvFilmPts').textContent = '+' + fmt(f.pts); $('rvFilmPts').className = f.k === 'exact' ? 'good' : f.pts ? 'mid' : 'bad';
   $('rvNote').hidden = !f.note; $('rvNote').textContent = f.note || '';
@@ -882,7 +882,8 @@ async function showRoundReveal() {
   const ps = [...players].sort((a, b) => (a.user_id === me?.id ? -1 : b.user_id === me?.id ? 1 : 0)).slice(0, 6);
   const G = Object.fromEntries(roundGuesses.map((x) => [x.user_id, x]));
   const reel = Array.from({ length: 14 }, (_, i) => g.rounds[(g.i + i + 1) % g.rounds.length]).concat([r]);
-  $('mpStrip').innerHTML = reel.map((x) => `<img src="${esc(x.thumb || x.image)}" alt="">`).join('');
+  // sharp stills in the reel (the answer in full size, the rest medium)
+  $('mpStrip').innerHTML = reel.map((x, i) => `<img src="${esc(i === reel.length - 1 ? x.image : (x.image || '').replace('/w1280/', '/w780/'))}" alt="">`).join('');
   $('mpTitle').textContent = ''; $('mpYear').textContent = '····'; $('mpRound').textContent = 'Round ' + (g.i + 1) + ' / ' + ROUNDS;
   const spots = SPOTS[ps.length] || SPOTS[6];
   $('mpPlayers').innerHTML = ps.map((p, i) => {
