@@ -676,7 +676,15 @@ $('clearPick').onclick = () => { setPick(null); search.focus(); };
 $('guessBtn').onclick = () => lockIn();
 if (window.visualViewport) {
   const vv = window.visualViewport;
-  const fit = () => { const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop); document.querySelector('.island-wrap').style.transform = kb > 60 ? `translateY(${-kb}px)` : ''; };
+  // keep the search bar above the keyboard and the result list inside the visible area
+  const fit = () => {
+    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    document.querySelector('.island-wrap').style.transform = kb > 60 ? `translateY(${-kb}px)` : '';
+    const room = vv.height - 92 - 70; // minus the search bar and the top bar
+    resultsEl.style.maxHeight = Math.max(140, Math.min(room, vv.height * 0.55)) + 'px';
+    document.body.classList.toggle('kb-open', kb > 60);
+  };
+  fit();
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
 }
 

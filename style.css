@@ -365,3 +365,8 @@ h3{font-size:18px}
 .screen.tab>*{position:relative;z-index:1}
 .mode::after{content:"";position:absolute;right:-18px;bottom:-18px;width:90px;height:90px;border-radius:50%;border:10px solid rgba(255,255,255,.08);pointer-events:none}
 .mode.big::after{width:130px;height:130px;right:-30px;bottom:-40px;border-width:14px;box-shadow:inset 0 0 0 18px rgba(255,255,255,.05)}
+/* search field: no browser search styling */
+#search::-webkit-search-cancel-button,#search::-webkit-search-decoration{-webkit-appearance:none;appearance:none}
+#search{-webkit-appearance:none;appearance:none}
+/* while typing, hide the HUD bits the result list would collide with */
+body.kb-open .opps,body.kb-open .zoom-hint{opacity:0}

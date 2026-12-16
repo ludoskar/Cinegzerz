@@ -89,7 +89,8 @@ Deno.serve(async (req) => {
       const res = await tmdb('/search/movie', { query: q, include_adult: 'false' });
       const results = (res.results ?? [])
         .filter((f: any) => f.release_date)
-        .sort((x: any, y: any) => (y.popularity ?? 0) - (x.popularity ?? 0))
+        .filter((f: any, _i: number, all: any[]) => (f.vote_count ?? 0) >= 25 || all.filter((x: any) => (x.vote_count ?? 0) >= 25).length < 3)
+        .sort((x: any, y: any) => (y.vote_count ?? 0) * 0.002 + (y.popularity ?? 0) - ((x.vote_count ?? 0) * 0.002 + (x.popularity ?? 0)))
         .slice(0, 8)
         .map((f: any) => ({ id: f.id, title: f.title, year: year(f.release_date), genres: f.genre_ids ?? [], poster: f.poster_path ? IMG + 'w92' + f.poster_path : null }));
       return json({ results }, 200, 3600);
