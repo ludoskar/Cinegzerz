@@ -15,6 +15,23 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
 
 let me = null, prof = null, g = null, chan = null;
+const TIERS = ['Bronze III', 'Bronze II', 'Bronze I', 'Silver III', 'Silver II', 'Silver I', 'Gold III', 'Gold II', 'Gold I', 'Master', 'Cinephile III', 'Cinephile II', 'Cinephile I'];
+const TIER_COL = [['#f0a868', '#8a4b1c'], ['#f2f5fa', '#7d8aa3'], ['#ffe27a', '#b07d0f'], ['#d8b4fe', '#6d28d9'], ['#f5b3ff', '#c026d3']];
+const tierOf = (l) => (l < 3 ? 0 : l < 6 ? 1 : l < 9 ? 2 : l === 9 ? 3 : 4);
+function badge(level, size = 44) {
+  const t = tierOf(level), [c1, c2] = TIER_COL[t], id = 'bg' + level + '_' + size;
+  const div = t === 3 ? 0 : 3 - ((level - (t === 4 ? 10 : t * 3)) % 3); // III=1 pip, II=2, I=3
+  const pips = Array.from({ length: div }, (_, i) => `<circle cx="${24 + (i - (div - 1) / 2) * 9}" cy="41" r="3" fill="#fff"/>`).join('');
+  const icon = t === 4 ? '<circle cx="24" cy="23" r="9" fill="none" stroke="#fff" stroke-width="3"/><circle cx="24" cy="23" r="2.4" fill="#fff"/><circle cx="24" cy="17.5" r="1.8" fill="#fff"/><circle cx="24" cy="28.5" r="1.8" fill="#fff"/><circle cx="18.5" cy="23" r="1.8" fill="#fff"/><circle cx="29.5" cy="23" r="1.8" fill="#fff"/>'
+    : t === 3 ? '<path d="M14 29l3-12 7 7 7-7 3 12z" fill="#fff"/>'
+    : '<path d="M24 13l3 6.5 7 .8-5.2 4.8 1.4 7-6.2-3.6-6.2 3.6 1.4-7L14 20.3l7-.8z" fill="#fff"/>';
+  return `<svg class="badge" width="${size}" height="${size}" viewBox="0 0 48 52" aria-label="${TIERS[level]}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><path d="M24 2l19 7v14c0 13-8.5 22-19 27C13.5 45 5 36 5 23V9z" fill="url(#${id})" stroke="rgba(0,0,0,.25)"/>${icon}${pips}</svg>`;
+}
+function avatar(p, cls = 'av') {
+  const letter = esc(((p && p.username) || '?')[0].toUpperCase());
+  return p && p.avatar_url ? `<div class="${cls}"><img src="${esc(p.avatar_url)}" alt=""></div>` : `<div class="${cls}">${letter}</div>`;
+}
+function ago(ts) { if (!ts) return 'never'; const m = Math.round((Date.now() - new Date(ts)) / 60000); return m < 2 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'; }
 function segPick(wrap, cb) {
   wrap.querySelectorAll('button').forEach((b) => b.onclick = () => {
     wrap.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); cb(b.dataset.d || b.dataset.k);
@@ -117,13 +134,30 @@ $('renameForm').onsubmit = async (e) => {
   if (error) return toast(error.message.includes('unique') ? 'Username taken' : error.message);
   await loadProfile(); $('editSheet').hidden = true; renderAccount(); toast('Saved');
 };
+$('avatarFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || !me) return;
+  try {
+    toast('Uploading photo…');
+    const bmp = await createImageBitmap(f);
+    const s = Math.min(bmp.width, bmp.height), cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    cv.getContext('2d').drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 256, 256);
+    const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.85));
+    const path = me.id + '/' + Date.now() + '.jpg';
+    const up = await sb.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', upsert: true });
+    if (up.error) throw up.error;
+    const url = sb.storage.from('avatars').getPublicUrl(path).data.publicUrl;
+    const r = await sb.rpc('set_avatar', { p_url: url }); if (r.error) throw r.error;
+    await loadProfile(); renderAccount(); toast('Photo updated');
+  } catch (err) { toast('Could not upload: ' + (err.message || err)); }
+};
 $('signOut').onclick = async () => { await sb.auth.signOut(); me = null; prof = null; renderChip(); $('editSheet').hidden = true; show('tab-account'); };
 // never await Supabase calls inside this callback (it locks the auth client): defer them
 sb.auth.onAuthStateChange((_ev, session) => {
   me = session?.user ?? null;
   setTimeout(async () => {
     await loadProfile();
-    listenInvites();
+    listenInvites(); startPresence();
     if (document.querySelector('.screen.tab.active')) show(currentTab);
   }, 0);
 });
@@ -146,22 +180,56 @@ async function startSolo(diff) {
   catch (e) { toast(e.message); show(currentTab); }
 }
 
-// ===== ranked tab =====
-let lbKey = 'elo';
-segPick($('lbTabs'), (k) => { lbKey = k; loadLb(); });
+// ===== ranked tab: League · Rating · 1v1 =====
+let rkView = 'league';
+segPick($('rkTabs'), (k) => { rkView = k; loadRanked(); });
+$('tierList').innerHTML = TIERS.map((n, i) => `<div class="tier-row">${badge(i, 30)}<span>${n}</span></div>`).join('');
 function loadRanked() {
-  $('myElo').textContent = prof ? prof.elo : '—';
-  $('myRecord').textContent = prof ? `${prof.ranked_wins}W · ${prof.ranked_games - prof.ranked_wins}L · ${prof.ranked_games} games` : 'Sign in to play ranked';
-  loadLb();
+  ['league', 'rating', 'mmr'].forEach((k) => $('rk-' + k).hidden = k !== rkView);
+  if (rkView === 'league') loadLeague();
+  if (rkView === 'rating') { $('myRating').textContent = prof ? prof.rating : '—'; loadBoard('rating', $('ratingList')); }
+  if (rkView === 'mmr') {
+    $('myElo').textContent = prof ? prof.elo : '—';
+    $('myRecord').textContent = prof ? `${prof.ranked_wins}W · ${prof.ranked_games - prof.ranked_wins}L · random opponent online` : 'Sign in to play ranked';
+    loadBoard('elo', $('lbList'));
+  }
 }
 $('findMatch').onclick = () => needAuth() && startRanked();
-async function loadLb() {
-  $('lbList').innerHTML = '<li>Loading…</li>';
-  const { data, error } = await sb.from('profiles').select('id, username, elo, best_solo, best_hard').order(lbKey, { ascending: false }).limit(50);
-  if (error) return $('lbList').innerHTML = `<li>${esc(error.message)}</li>`;
-  $('lbList').innerHTML = (data || []).map((p) => `<li class="${p.id === me?.id ? 'me' : ''}" data-u="${esc(p.id)}"><span>${esc(p.username)}</span><b>${fmt(p[lbKey])}</b></li>`).join('') || '<li>No players yet. Be the first!</li>';
+async function loadBoard(key, el) {
+  el.innerHTML = '<li>Loading…</li>';
+  const { data, error } = await sb.from('profiles').select('id, username, avatar_url, elo, rating, league_level').order(key, { ascending: false }).limit(50);
+  if (error) return el.innerHTML = `<li>${esc(error.message)}</li>`;
+  el.innerHTML = (data || []).map((p) => `<li class="${p.id === me?.id ? 'me' : ''}" data-u="${esc(p.id)}">${avatar(p)}<span>${esc(p.username)}</span>${badge(p.league_level, 24)}<b>${fmt(p[key])}</b></li>`).join('') || '<li>No players yet. Be the first!</li>';
 }
-$('lbList').addEventListener('click', (e) => { const li = e.target.closest('[data-u]'); if (li) viewPlayer(li.dataset.u); });
+function weekLeft() {
+  const now = new Date(), d = new Date(now); d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
+  const h = Math.max(0, Math.round((d - now) / 3600000));
+  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h left` : `${h}h left`;
+}
+async function loadLeague() {
+  const card = $('leagueCard'), list = $('leagueList');
+  if (!me || !prof) { card.innerHTML = `${badge(0, 64)}<div><b>Bronze III</b><span>Create an account to join a weekly league.</span></div>`; list.innerHTML = ''; return; }
+  const { data: wk } = await sb.rpc('cur_week');
+  const { data: rows } = await sb.from('league_members').select('*').eq('user_id', me.id).order('week', { ascending: false }).limit(2);
+  const cur = (rows || []).find((r) => r.week === wk);
+  const last = (rows || []).find((r) => r.week !== wk && r.result != null);
+  const lastTxt = last ? (last.result > 0 ? `Last week: up ${last.result} division${last.result > 1 ? 's' : ''}!` : last.result < 0 ? 'Last week: relegated one division' : 'Last week: stayed in your division') : '';
+  const lvl = prof.league_level;
+  if (!cur) {
+    card.innerHTML = `${badge(lvl, 64)}<div><b>${TIERS[lvl]}</b><span>Play a solo game this week to join a group of up to 30 players at your level. ${weekLeft()}.</span>${lastTxt ? `<em>${lastTxt}</em>` : ''}</div>`;
+    list.innerHTML = ''; return;
+  }
+  const { data: mem } = await sb.from('league_members').select('user_id, points, games, profiles(username, avatar_url)').eq('group_id', cur.group_id).order('points', { ascending: false });
+  const n = (mem || []).length, up1 = Math.max(3, Math.ceil(n * 0.3));
+  const myRank = (mem || []).findIndex((m) => m.user_id === me.id) + 1;
+  card.innerHTML = `${badge(cur.level, 64)}<div><b>${TIERS[cur.level]}</b><span>#${myRank} of ${n} · ${fmt(cur.points)} pts · ${weekLeft()}</span>${lastTxt ? `<em>${lastTxt}</em>` : ''}</div>`;
+  list.innerHTML = (mem || []).map((m, i) => {
+    const r = i + 1, z = m.points > 0 && r <= 3 ? 'z2' : m.points > 0 && r <= up1 ? 'z1' : (cur.level >= 6 && n >= 8 && r > n - 5) ? 'zd' : '';
+    return `<li class="${z} ${m.user_id === me.id ? 'me' : ''}" data-u="${esc(m.user_id)}">${avatar({ username: m.profiles?.username, avatar_url: m.profiles?.avatar_url })}<span>${esc(m.profiles?.username)}<small>${m.games} game${m.games === 1 ? '' : 's'}</small></span><b>${fmt(m.points)}</b></li>`;
+  }).join('');
+}
+['lbList', 'ratingList', 'leagueList'].forEach((id) => $(id).addEventListener('click', (e) => { const li = e.target.closest('[data-u]'); if (li) viewPlayer(li.dataset.u); }));
 
 let searchPoll = null, searchTimeout = null;
 async function startRanked() {
@@ -240,16 +308,17 @@ async function loadFriends() {
   const { data } = await sb.from('friendships').select('requester, addressee, status');
   const rows = data || [];
   const ids = [...new Set(rows.map((r) => (r.requester === me.id ? r.addressee : r.requester)))];
-  const { data: ps } = ids.length ? await sb.from('profiles').select('id, username, elo, best_solo').in('id', ids) : { data: [] };
+  const { data: ps } = ids.length ? await sb.from('profiles').select('id, username, elo, best_solo, avatar_url, last_seen, league_level').in('id', ids) : { data: [] };
   const P = Object.fromEntries((ps || []).map((p) => [p.id, p]));
   const incoming = rows.filter((r) => r.status === 'pending' && r.addressee === me.id);
   const outgoing = rows.filter((r) => r.status === 'pending' && r.requester === me.id);
-  const friends = rows.filter((r) => r.status === 'accepted').map((r) => P[r.requester === me.id ? r.addressee : r.requester]).filter(Boolean).sort((a, b) => b.elo - a.elo);
-  const av = (p) => `<div class="av">${esc((p?.username || '?')[0].toUpperCase())}</div>`;
+  const friends = rows.filter((r) => r.status === 'accepted').map((r) => P[r.requester === me.id ? r.addressee : r.requester]).filter(Boolean).sort((a, b) => (online.has(b.id) - online.has(a.id)) || (b.elo - a.elo));
+  $('onlineCount').textContent = friends.length ? `· ${friends.filter((f) => online.has(f.id)).length} online` : '';
+  const av = (p) => avatar(p);
   const { data: invs } = await sb.from('invites').select('id, from_user, created_at, profiles!invites_from_user_fkey(username)').eq('to_user', me.id).eq('status', 'pending').gt('created_at', new Date(Date.now() - 15 * 60000).toISOString());
   $('requests').innerHTML = (invs || []).map((i) => `<li><div class="av">${esc((i.profiles?.username || '?')[0].toUpperCase())}</div><div class="nm">${esc(i.profiles?.username)}<span>challenges you to a game</span></div><button class="mini" data-inv="${esc(i.id)}">Join</button><button class="mini alt" data-invno="${esc(i.id)}">✕</button></li>`).join('') + incoming.map((r) => { const p = P[r.requester]; return `<li>${av(p)}<div class="nm">${esc(p?.username)}<span>wants to be your friend</span></div><button class="mini" data-acc="${esc(r.requester)}">Accept</button><button class="mini alt" data-dec="${esc(r.requester)}">✕</button></li>`; }).join('')
     + outgoing.map((r) => { const p = P[r.addressee]; return `<li>${av(p)}<div class="nm">${esc(p?.username)}<span>Request sent</span></div></li>`; }).join('');
-  $('friendList').innerHTML = friends.length ? friends.map((p) => `<li>${av(p)}<button class="nm" data-view="${esc(p.id)}">${esc(p.username)}<span>ELO ${p.elo} · best ${fmt(p.best_solo)}</span></button><button class="mini" data-chal="${esc(p.id)}" data-name="${esc(p.username)}">Challenge</button></li>`).join('') : '<li><span class="nm"><span>No friends yet. Add one by username.</span></span></li>';
+  $('friendList').innerHTML = friends.length ? friends.map((p) => `<li><div class="av-wrap">${av(p)}<i class="dot ${online.has(p.id) ? 'on' : ''}"></i></div><button class="nm" data-view="${esc(p.id)}">${esc(p.username)}<span>${online.has(p.id) ? '<b class="on-t">Online</b>' : 'Seen ' + ago(p.last_seen)} · ${TIERS[p.league_level]}</span></button><button class="mini" data-chal="${esc(p.id)}" data-name="${esc(p.username)}">Challenge</button></li>`).join('') : '<li><span class="nm"><span>No friends yet. Add one by username.</span></span></li>';
 }
 $('addFriend').onsubmit = async (e) => {
   e.preventDefault();
@@ -294,6 +363,40 @@ async function answerInvite(id, accept) {
   cleanup(); openLobby(m);
 }
 let invChan = null, pendingInvite = null;
+// who is online right now (realtime presence) + last seen
+const online = new Set(); let presChan = null, touchT = null;
+function startPresence() {
+  if (presChan) { sb.removeChannel(presChan); presChan = null; }
+  clearInterval(touchT);
+  if (!me) return;
+  presChan = sb.channel('online', { config: { presence: { key: me.id } } });
+  presChan.on('presence', { event: 'sync' }, () => {
+    online.clear(); Object.keys(presChan.presenceState()).forEach((k) => online.add(k));
+    if (currentTab === 'tab-friends') loadFriends();
+  }).subscribe((st) => { if (st === 'SUBSCRIBED') presChan.track({ at: Date.now() }); });
+  sb.rpc('touch'); touchT = setInterval(() => sb.rpc('touch'), 60000);
+}
+// notifications (shown through the service worker so they also work on Android)
+let swReg = null;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then((r) => swReg = r).catch(() => {});
+function paintNotif() {
+  const b = $('notifBtn');
+  if (!('Notification' in window)) { b.hidden = true; return; }
+  b.textContent = Notification.permission === 'granted' ? 'Notifications on' : 'Turn on notifications';
+  b.classList.toggle('on', Notification.permission === 'granted');
+}
+$('notifBtn').onclick = async () => {
+  if (!('Notification' in window)) return;
+  if (Notification.permission === 'denied') return toast('Notifications are blocked: allow them in your browser settings');
+  const r = await Notification.requestPermission(); paintNotif();
+  if (r === 'granted') notify('Notifications are on', 'You will hear about challenges from friends.');
+};
+paintNotif();
+function notify(title, body) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const o = { body, icon: 'icon.png', badge: 'icon.png' };
+  if (swReg) swReg.showNotification(title, o); else try { new Notification(title, o); } catch {}
+}
 async function listenInvites() {
   if (invChan) { sb.removeChannel(invChan); invChan = null; }
   if (!me) return;
@@ -301,6 +404,7 @@ async function listenInvites() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'invites', filter: 'to_user=eq.' + me.id }, async (p) => {
       const { data: from } = await sb.from('profiles').select('username').eq('id', p.new.from_user).maybeSingle();
       const name = from?.username || 'A friend';
+      notify(name + ' challenges you!', 'Open Cinegzer to play the same 5 stills.');
       if (g) { toast(name + ' challenged you. Check the Friends tab after this game.', 4000); return; }
       pendingInvite = p.new.id;
       $('invAv').textContent = name[0].toUpperCase();
@@ -320,7 +424,7 @@ async function renderAccount() {
   if (!me) return setAuthMode(signUpMode);
   if (!prof) { $('meName').textContent = 'Loading…'; $('statsBox').innerHTML = ''; await loadProfile(); }
   if (!prof) { $('meName').textContent = 'Could not load your profile'; $('statsBox').innerHTML = '<p class="empty">Check your connection and reopen this tab.</p>'; return; }
-  $('meAvatar').textContent = prof.username[0].toUpperCase();
+  $('meAvatar').innerHTML = prof.avatar_url ? `<img src="${esc(prof.avatar_url)}" alt="">` : esc(prof.username[0].toUpperCase()) + '<span class="cam">+</span>';
   $('meName').textContent = prof.username;
   $('meSince').textContent = 'Playing since ' + new Date(prof.created_at).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   $('statsBox').innerHTML = '<p class="empty">Loading stats…</p>';
@@ -332,26 +436,26 @@ function statsHtml(p, games, own) {
   const found = rounds.filter((r) => r.fp === FILM_MAX).length;
   const withY = rounds.filter((r) => r.y != null);
   const gap = withY.length ? withY.reduce((s, r) => s + Math.abs(r.y - r.year), 0) / withY.length : null;
-  const exact = withY.filter((r) => r.y === r.year).length;
   const avg = games.length ? Math.round(games.reduce((s, x) => s + x.score, 0) / games.length) : 0;
-  const best = games.reduce((m, x) => Math.max(m, x.score), 0);
-  let h = `<div class="stats">
-    <div><b>${p.elo}</b><span>ELO</span></div>
-    <div><b>${p.ranked_wins}-${p.ranked_games - p.ranked_wins}</b><span>Ranked W-L</span></div>
+  let h = `<div class="rank-row">
+    <div>${badge(p.league_level, 40)}<b>${TIERS[p.league_level]}</b><span>League</span></div>
+    <div><b class="big">${p.rating}</b><span>Rating</span></div>
+    <div><b class="big">${p.elo}</b><span>1v1 MMR</span></div>
+  </div>
+  <div class="stats four">
     <div><b>${games.length}</b><span>Games</span></div>
     <div><b>${fmt(avg)}</b><span>Avg score</span></div>
-    <div><b>${fmt(best)}</b><span>Best game</span></div>
     <div><b>${rounds.length ? Math.round(found / rounds.length * 100) : 0}%</b><span>Films found</span></div>
-    <div><b>${gap == null ? '—' : gap.toFixed(1)}</b><span>Avg years off</span></div>
-    <div><b>${exact}</b><span>Exact years</span></div>
-    <div><b>${fmt(p.best_hard)}</b><span>Hard best</span></div>
+    <div><b>${gap == null ? '—' : gap.toFixed(1)}</b><span>Years off</span></div>
   </div>`;
-  // genre report
   const gs = {};
   rounds.forEach((r) => (r.genres || []).forEach((id) => { if (!GENRES[id]) return; gs[id] ??= { n: 0, f: 0 }; gs[id].n++; if (r.fp === FILM_MAX) gs[id].f++; }));
-  const list = Object.entries(gs).sort((a, b) => b[1].n - a[1].n).slice(0, 8);
-  h += '<h3 class="sec-t">By genre</h3>';
-  h += list.length ? '<div class="bars">' + list.map(([id, v]) => { const pc = Math.round(v.f / v.n * 100); return `<div class="bar"><span>${GENRES[id]}</span><i><em style="width:${pc}%"></em></i><span>${pc}%</span></div>`; }).join('') + '</div><p class="muted small" style="margin-top:6px">Share of stills where the film was found</p>' : '<p class="empty">Play a few games to see your genre report.</p>';
+  const list = Object.entries(gs).filter(([, v]) => v.n >= 2).map(([id, v]) => [id, Math.round(v.f / v.n * 100), v.n]).sort((a, b) => b[1] - a[1] || b[2] - a[2]);
+  h += '<h3 class="sec-t">Your genres</h3>';
+  if (list.length >= 2) {
+    const best = list.slice(0, 3), worst = list.slice(-2).filter((x) => !best.includes(x));
+    h += `<div class="genre-chips"><div><span class="muted small">Strongest</span>${best.map(([id, pc]) => `<em class="gc good-bg">${GENRES[id]} ${pc}%</em>`).join('')}</div>${worst.length ? `<div><span class="muted small">To work on</span>${worst.map(([id, pc]) => `<em class="gc bad-bg">${GENRES[id]} ${pc}%</em>`).join('')}</div>` : ''}</div>`;
+  } else h += '<p class="empty">Play a few games to see your strongest genres.</p>';
   // history
   h += '<h3 class="sec-t">History</h3>';
   const modeName = (gm) => gm.mode === 'ranked' ? 'Ranked' : gm.mode === 'friends' ? 'Friends room' : 'Solo · ' + gm.difficulty;
@@ -610,7 +714,9 @@ async function endGame() {
   $('resBoard').innerHTML = '';
   $('againBtn').textContent = g.mode === 'ranked' ? 'Find new match' : g.mode === 'friends' ? 'Back to friends' : 'Play again';
   show('results-screen');
-  if (me) sb.rpc('save_game', { p_mode: g.mode, p_difficulty: g.diff, p_score: total, p_rounds: g.log, p_match: g.matchId ?? null });
+  if (me) sb.rpc('save_game', { p_mode: g.mode, p_difficulty: g.diff, p_score: total, p_rounds: g.log, p_match: g.matchId ?? null }).then(({ data }) => {
+    if (data && data.rating_change != null) { const d = data.rating_change; $('resMsg').textContent += ` Rating ${d >= 0 ? '+' : ''}${d} · +${fmt(data.league_points)} league points.`; loadProfile(); }
+  });
   if (g.matchId) {
     await sb.rpc('finish_match', { p_match: g.matchId, p_score: total });
     await refreshPlayers();

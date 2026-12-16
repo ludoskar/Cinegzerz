@@ -59,17 +59,32 @@
 <!-- ===== TAB: RANKED ===== -->
 <section id="tab-ranked" class="screen tab">
   <header class="top"><div class="t-big">Ranked</div></header>
-  <div class="elo-card">
-    <div><span class="muted small">Your rating</span><b id="myElo">—</b><span class="muted small" id="myRecord">Sign in to play ranked</span></div>
-    <button class="cta" id="findMatch">Find a match</button>
+  <div class="seg" id="rkTabs"><button data-k="league" class="on">League</button><button data-k="rating">Rating</button><button data-k="mmr">1v1</button></div>
+
+  <div id="rk-league">
+    <div class="league-card" id="leagueCard"></div>
+    <ol class="lb league" id="leagueList"></ol>
+    <div class="legend"><span class="z2">Top 3: up 2 divisions</span><span class="z1">Top 30%: up 1</span><span class="zd">Bottom 5: down 1 (from Gold)</span></div>
+    <details class="tiers"><summary>All leagues</summary><div id="tierList"></div></details>
   </div>
-  <div class="seg" id="lbTabs"><button data-k="elo" class="on">Ranked</button><button data-k="best_solo">Solo best</button><button data-k="best_hard">Hard best</button></div>
-  <ol class="lb" id="lbList"></ol>
+
+  <div id="rk-rating" hidden>
+    <div class="elo-card"><div><span class="muted small">Your rating</span><b id="myRating">—</b><span class="muted small">Every solo game moves it by 2 to 6 points</span></div></div>
+    <ol class="lb" id="ratingList"></ol>
+  </div>
+
+  <div id="rk-mmr" hidden>
+    <div class="elo-card">
+      <div><span class="muted small">Your 1v1 MMR</span><b id="myElo">—</b><span class="muted small" id="myRecord">Sign in to play ranked</span></div>
+      <button class="cta" id="findMatch">Find a match</button>
+    </div>
+    <ol class="lb" id="lbList"></ol>
+  </div>
 </section>
 
 <!-- ===== TAB: FRIENDS ===== -->
 <section id="tab-friends" class="screen tab">
-  <header class="top"><div class="t-big">Friends</div></header>
+  <header class="top"><div class="t-big">Friends</div><button class="chip" id="notifBtn">Notifications</button></header>
   <div class="card">
     <h3>Private room</h3>
     <div class="seg" id="roomDiff"><button data-d="easy">Easy</button><button data-d="normal" class="on">Normal</button><button data-d="hard">Hard</button></div>
@@ -80,7 +95,7 @@
     </form>
   </div>
   <div class="card">
-    <h3>Your friends</h3>
+    <h3>Your friends <span class="muted small" id="onlineCount"></span></h3>
     <form id="addFriend" class="join">
       <input id="friendName" placeholder="Add by username" autocomplete="off" maxlength="20">
       <button class="cta small">Add</button>
@@ -109,7 +124,7 @@
   <!-- signed in -->
   <div id="accBody" hidden>
     <div class="me-head">
-      <div class="avatar" id="meAvatar"></div>
+      <label class="avatar big-av" id="meAvatar" for="avatarFile" title="Change photo"></label><input type="file" id="avatarFile" accept="image/*" hidden>
       <div><h2 id="meName">Loading…</h2><span class="muted small" id="meSince"></span></div>
     </div>
     <div id="statsBox"></div>
