@@ -64,7 +64,7 @@
   <div id="rk-league">
     <div class="league-card" id="leagueCard"></div>
     <ol class="lb league" id="leagueList"></ol>
-    <div class="legend"><span class="z2">Top 3: up 2 divisions</span><span class="z1">Top 30%: up 1</span><span class="zd">Bottom 5: down 1 (from Gold)</span></div>
+    <div class="legend"><span class="z2">Top 3: up 2 divisions</span><span class="z1">Top 30%: up 1</span><span class="zd">Bottom 4: down 1 (from Gold)</span></div>
     <details class="tiers"><summary>All leagues</summary><div id="tierList"></div></details>
   </div>
 
@@ -158,6 +158,14 @@
     <p class="muted">Share this code</p>
     <button class="code" id="roomCode">-----</button>
     <p class="muted small" id="copyHint">Tap to copy</p>
+    <div class="card lobby-opts" id="lobbyOpts">
+      <p class="muted small">Difficulty</p>
+      <div class="seg" id="lobbyDiff"><button data-d="easy">Easy</button><button data-d="normal" class="on">Normal</button><button data-d="hard">Hard</button></div>
+      <p class="muted small">Timer</p>
+      <div class="seg" id="lobbyTimer"><button data-k="off" class="on">Off</button><button data-k="on">30 s</button></div>
+      <p class="muted small" id="timerHint"></p>
+    </div>
+    <p class="muted small" id="lobbyCount"></p>
     <ul class="players" id="lobbyPlayers"></ul>
     <button class="cta" id="startRoom">Start game</button>
     <p class="muted" id="waitHost">Waiting for the host to start…</p>
@@ -191,6 +199,7 @@
     <div class="pill-s" id="scoreLbl">0</div>
   </div>
   <div class="opps" id="opps"></div>
+  <div class="wait-box" id="waitBox" hidden><div class="spinner sm"></div><span id="waitText">Waiting for the others…</span></div>
   <div class="year-rail">
     <div class="year-read" id="yearRead">2000</div>
     <div class="year-wheel" id="yearWheel"></div>
@@ -231,6 +240,13 @@
     <div class="rv-total"><span>Round</span><b id="rvPts">0</b></div>
     <button class="cta" id="nextBtn">Next</button>
   </div>
+</div>
+
+<div class="mp-reveal" id="mpReveal" hidden>
+  <p class="mp-round" id="mpRound">Round 1 / 5</p>
+  <div class="mp-reel"><div class="mp-strip" id="mpStrip"></div></div>
+  <div class="mp-answer"><b id="mpYear">····</b><span id="mpTitle"></span></div>
+  <div class="mp-players" id="mpPlayers"></div>
 </div>
 
 <div class="sheet" id="confirmQuit" hidden>

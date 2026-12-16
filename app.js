@@ -217,7 +217,7 @@ async function loadLeague() {
   const lastTxt = last ? (last.result > 0 ? `Last week: up ${last.result} division${last.result > 1 ? 's' : ''}!` : last.result < 0 ? 'Last week: relegated one division' : 'Last week: stayed in your division') : '';
   const lvl = prof.league_level;
   if (!cur) {
-    card.innerHTML = `${badge(lvl, 64)}<div><b>${TIERS[lvl]}</b><span>Play a solo game this week to join a group of up to 30 players at your level. ${weekLeft()}.</span>${lastTxt ? `<em>${lastTxt}</em>` : ''}</div>`;
+    card.innerHTML = `${badge(lvl, 64)}<div><b>${TIERS[lvl]}</b><span>Play a ranked 1v1 this week to join a group of up to 20 players at your level. Every match adds your score, +2,000 for a win. ${weekLeft()}.</span>${lastTxt ? `<em>${lastTxt}</em>` : ''}</div>`;
     list.innerHTML = ''; return;
   }
   const { data: mem } = await sb.from('league_members').select('user_id, points, games, profiles(username, avatar_url)').eq('group_id', cur.group_id).order('points', { ascending: false });
@@ -238,10 +238,10 @@ async function startRanked() {
     const rounds = await getRounds('normal');
     const { data: m, error } = await sb.rpc('find_ranked', { p_rounds: rounds });
     if (error) throw error;
-    if (m.status === 'playing') return beginGame({ mode: 'ranked', diff: 'normal', rounds: m.rounds, matchId: m.id });
+    if (m.status === 'playing') return beginGame({ mode: 'ranked', diff: 'normal', rounds: m.rounds, matchId: m.id, match: m });
     $('searchInfo').textContent = 'Your ELO: ' + (prof?.elo ?? 1000);
     show('searching');
-    const go = (row) => { if (row?.status === 'playing') { stopSearch(); beginGame({ mode: 'ranked', diff: 'normal', rounds: row.rounds, matchId: row.id }); } };
+    const go = (row) => { if (row?.status === 'playing' && !g) { stopSearch(); if (chan) { sb.removeChannel(chan); chan = null; } beginGame({ mode: 'ranked', diff: 'normal', rounds: row.rounds, matchId: row.id, match: row }); } };
     chan = sb.channel('m-' + m.id).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches', filter: 'id=eq.' + m.id }, (p) => go(p.new)).subscribe();
     searchPoll = setInterval(async () => { const { data } = await sb.from('matches').select('*').eq('id', m.id).maybeSingle(); go(data); }, 3000);
     searchTimeout = setTimeout(async () => { stopSearch(); await sb.rpc('cancel_ranked'); toast('No opponent found right now. Try again in a bit!', 3500); home(); }, 180000);
@@ -276,24 +276,53 @@ function openLobby(m) {
   const host = m.host === me.id;
   $('roomCode').textContent = m.code; $('copyHint').textContent = 'Tap to copy';
   $('startRoom').hidden = !host; $('waitHost').hidden = host; $('waitHost').textContent = 'Waiting for the host to start…';
+  $('lobbyOpts').classList.toggle('locked', !host);
+  paintLobbyOpts(m);
   show('lobby');
   refreshLobby();
   chan = sb.channel('lobby-' + m.id)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'match_players', filter: 'match_id=eq.' + m.id }, refreshLobby)
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches', filter: 'id=eq.' + m.id }, (p) => { if (p.new.status === 'playing' && !host) startFromLobby(); })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches', filter: 'id=eq.' + m.id }, (p) => { lobbyMatch = { ...lobbyMatch, ...p.new }; paintLobbyOpts(lobbyMatch); if (p.new.status === 'playing') startFromLobby(); })
     .subscribe();
-  if (!host) searchPoll = setInterval(async () => { const { data } = await sb.from('matches').select('status').eq('id', m.id).maybeSingle(); if (data?.status === 'playing') startFromLobby(); else refreshLobby(); }, 3000);
+  searchPoll = setInterval(async () => {
+    const { data } = await sb.from('matches').select('*').eq('id', m.id).maybeSingle();
+    if (!data || !lobbyMatch) return;
+    lobbyMatch = { ...lobbyMatch, ...data }; paintLobbyOpts(lobbyMatch);
+    if (data.status === 'playing') startFromLobby(); else refreshLobby();
+  }, 3000);
 }
+function paintLobbyOpts(m) {
+  $('lobbyDiff').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.d === m.difficulty));
+  $('lobbyTimer').querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b.dataset.k === 'on') === !!m.timer_on));
+  $('timerHint').textContent = m.timer_on ? '30 seconds per still. Everyone sees the answer at the same time.' : 'No timer. When someone locks in, the others get 15 seconds.';
+}
+async function setLobby(patch) {
+  if (!lobbyMatch || lobbyMatch.host !== me.id) return toast('Only the host can change this');
+  try {
+    let rounds = null;
+    if (patch.difficulty && patch.difficulty !== lobbyMatch.difficulty) { $('startRoom').disabled = true; $('startRoom').textContent = 'Loading new stills…'; rounds = await getRounds(patch.difficulty); }
+    const { error } = await sb.rpc('update_room', { p_match: lobbyMatch.id, p_rounds: rounds, p_difficulty: patch.difficulty ?? null, p_timer: patch.timer ?? null });
+    if (error) throw error;
+    lobbyMatch = { ...lobbyMatch, ...(rounds ? { rounds } : {}), ...(patch.difficulty ? { difficulty: patch.difficulty } : {}), ...(patch.timer != null ? { timer_on: patch.timer } : {}) };
+    paintLobbyOpts(lobbyMatch);
+  } catch (e) { toast(e.message); }
+  finally { $('startRoom').disabled = false; $('startRoom').textContent = 'Start game'; }
+}
+$('lobbyDiff').querySelectorAll('button').forEach((b) => b.onclick = () => setLobby({ difficulty: b.dataset.d }));
+$('lobbyTimer').querySelectorAll('button').forEach((b) => b.onclick = () => setLobby({ timer: b.dataset.k === 'on' }));
 async function refreshLobby() {
   if (!lobbyMatch) return;
-  const { data } = await sb.from('match_players').select('user_id, profiles(username, elo)').eq('match_id', lobbyMatch.id).order('joined_at');
-  $('lobbyPlayers').innerHTML = (data || []).map((p) => `<li>${esc(p.profiles?.username)}${p.user_id === lobbyMatch.host ? '<small>host</small>' : ''}</li>`).join('');
+  const { data } = await sb.from('match_players').select('user_id, profiles(username, avatar_url)').eq('match_id', lobbyMatch.id).order('joined_at');
+  $('lobbyCount').textContent = (data || []).length + ' / 6 players';
+  $('lobbyPlayers').innerHTML = (data || []).map((p) => `<li>${avatar({ username: p.profiles?.username, avatar_url: p.profiles?.avatar_url })}<span>${esc(p.profiles?.username)}</span>${p.user_id === lobbyMatch.host ? '<small>host</small>' : ''}</li>`).join('');
 }
-function startFromLobby() {
+async function startFromLobby() {
   if (!lobbyMatch || g) return;
   stopSearch();
-  const m = lobbyMatch;
-  beginGame({ mode: 'friends', diff: m.difficulty, rounds: m.rounds, matchId: m.id });
+  const { data: m } = await sb.from('matches').select('*').eq('id', lobbyMatch.id).maybeSingle();
+  const mm = m || lobbyMatch;
+  if (chan) { sb.removeChannel(chan); chan = null; }
+  beginGame({ mode: 'friends', diff: mm.difficulty, rounds: mm.rounds, matchId: mm.id, match: mm });
 }
 $('startRoom').onclick = async () => {
   const { error } = await sb.rpc('start_room', { p_match: lobbyMatch.id });
@@ -503,7 +532,7 @@ async function viewPlayer(id) {
 }
 
 function cleanup() {
-  stopSearch(); clearInterval(g?.timerId); clearInterval(resPoll);
+  stopSearch(); clearInterval(resPoll); clearInterval(mpPoll); clearInterval(tickT); $('mpReveal').hidden = true;
   if (chan) { sb.removeChannel(chan); chan = null; }
   lobbyMatch = null; g = null;
   $('reveal').hidden = true; $('confirmQuit').hidden = true;
@@ -636,18 +665,22 @@ function yearScore(guess, real) { if (guess == null) return 0; const d = Math.ab
 
 // ===== game =====
 function preload(url) { const i = new Image(); i.src = url; }
-function beginGame(o) {
+async function beginGame(o) {
   clearInterval(searchPoll); clearTimeout(searchTimeout);
-  g = { ...o, i: 0, score: 0, log: [], locked: false, quitArmed: false };
+  g = { ...o, i: 0, score: 0, log: [], locked: false, multi: !!o.matchId, revealed: 0 };
   if (o.rounds[1]) preload(o.rounds[1].image);
-  $('opps').innerHTML = '';
-  if (g.matchId) watchMatch();
+  $('opps').innerHTML = ''; $('waitBox').hidden = true;
   show('game');
+  if (g.multi) {
+    if (!g.match) { const { data } = await sb.from('matches').select('*').eq('id', g.matchId).maybeSingle(); g.match = data; }
+    g.i = Math.max(0, (g.match?.cur_round || 1) - 1);
+    await watchMatch();
+  }
   loadRound();
 }
 function loadRound() {
   const r = g.rounds[g.i];
-  g.locked = false;
+  g.locked = false; g.myGuess = null;
   img.classList.remove('ready');
   img.onload = () => { fitImage(); img.classList.add('ready'); };
   img.onerror = () => toast('Image failed to load');
@@ -656,25 +689,28 @@ function loadRound() {
   if (g.rounds[g.i + 1]) preload(g.rounds[g.i + 1].image);
   $('roundLbl').textContent = (g.i + 1) + ' / ' + ROUNDS;
   $('scoreLbl').textContent = fmt(g.score);
+  $('waitBox').hidden = true;
   setPick(null); resultsEl.innerHTML = '';
   requestAnimationFrame(() => { layoutWheel(); setWheel(2000, false); });
-  clearInterval(g.timerId);
-  const t = $('timer');
-  if (g.matchId) {
-    let left = ROUND_TIME; t.hidden = false; t.textContent = left; t.classList.remove('low');
-    g.timerId = setInterval(() => { left--; t.textContent = Math.max(0, left); t.classList.toggle('low', left <= 10); if (left <= 0) { clearInterval(g.timerId); lockIn(true); } }, 1000);
-  } else t.hidden = true;
+  $('timer').hidden = !g.multi;
+  if (g.multi) { paintOpps(); tick(); }
 }
 function lockIn(timeout = false) {
   if (!g || g.locked) return;
   if (!timeout && !yearSet) { toast('Slide the year on the right first'); return; }
-  g.locked = true; clearInterval(g.timerId);
+  g.locked = true;
   const r = g.rounds[g.i];
   const yGuess = yearSet ? wheelYear() : null;
   const f = filmScore(r, pick), yp = yearScore(yGuess, r.year), pts = f.pts + yp;
   g.score += pts;
   g.log.push({ id: r.id, title: r.title, year: r.year, thumb: r.thumb || r.image, genres: r.genres || [], pick: pick ? { id: pick.id, title: pick.title } : null, y: yGuess, fp: f.pts, yp, k: f.k });
-  if (g.matchId) sb.rpc('submit_round', { p_match: g.matchId, p_round: g.i + 1, p_score: g.score });
+  if (g.multi) {
+    g.myGuess = { f, yp };
+    sb.rpc('submit_guess', { p_match: g.matchId, p_round: g.i + 1, p_pick_id: pick?.id ?? null, p_pick_title: pick?.title ?? null, p_year: yGuess, p_film: f.pts, p_year_pts: yp });
+    resultsEl.innerHTML = ''; search.blur();
+    $('waitBox').hidden = false; $('waitText').textContent = timeout ? "Time's up! Waiting for the others…" : 'Locked in. Waiting for the others…';
+    return;
+  }
   $('rvRound').textContent = (timeout ? "Time's up · " : '') + 'Round ' + (g.i + 1);
   $('rvTitle').textContent = r.title; $('rvYear').textContent = r.year;
   $('rvFilm').textContent = pick ? pick.title : 'No guess';
@@ -694,11 +730,11 @@ $('nextBtn').onclick = () => {
   if (g.i < ROUNDS) loadRound(); else endGame();
 };
 
-// leaving: free in solo, keeps your score in a friends room, forfeit (lose ELO) in ranked
+// leaving: free in solo, you drop out of a room, forfeit (lose ELO) in ranked
 $('quitBtn').onclick = async () => {
   if (!g) return home();
   if (g.mode === 'ranked') { $('confirmQuit').hidden = false; return; }
-  if (g.mode === 'friends') await sb.rpc('finish_match', { p_match: g.matchId, p_score: g.score });
+  if (g.mode === 'friends') await sb.rpc('forfeit_match', { p_match: g.matchId });
   home();
 };
 $('quitYes').onclick = async () => {
@@ -707,59 +743,186 @@ $('quitYes').onclick = async () => {
   toast('Match forfeited'); await loadProfile(); home();
 };
 
-// ===== multiplayer =====
-let players = [];
+// ===== multiplayer: everyone plays the same round, results show at the same time =====
+let players = [], roundGuesses = [], mpPoll = null, tickT = null;
 async function refreshPlayers() {
   if (!g?.matchId) return;
-  const { data } = await sb.from('match_players').select('user_id, score, round_done, finished, elo_change, profiles(username)').eq('match_id', g.matchId).order('score', { ascending: false });
+  const { data } = await sb.from('match_players').select('user_id, score, finished, elo_change, joined_at, profiles(username, avatar_url, elo)').eq('match_id', g.matchId).order('joined_at');
   players = data || [];
-  $('opps').innerHTML = players.filter((p) => p.user_id !== me?.id).map((p) => `<div>${esc(p.profiles?.username)} · ${p.finished ? 'done' : 'R' + Math.min(ROUNDS, p.round_done + 1)}<b>${fmt(p.score)}</b></div>`).join('');
-  if ($('results-screen').classList.contains('active')) renderBoard();
 }
-function watchMatch() {
+async function refreshGuesses() {
+  if (!g?.matchId) return;
+  const { data } = await sb.from('guesses').select('*').eq('match_id', g.matchId).eq('round', g.i + 1);
+  roundGuesses = data || [];
+}
+function paintOpps() {
+  const done = new Set(roundGuesses.map((x) => x.user_id));
+  $('opps').innerHTML = players.filter((p) => p.user_id !== me?.id).map((p) => `<div>${esc(p.profiles?.username)} ${done.has(p.user_id) ? '<b>✓ locked</b>' : '<i>thinking…</i>'}</div>`).join('');
+}
+async function watchMatch() {
   if (chan) sb.removeChannel(chan);
-  chan = sb.channel('play-' + g.matchId).on('postgres_changes', { event: '*', schema: 'public', table: 'match_players', filter: 'match_id=eq.' + g.matchId }, refreshPlayers).subscribe();
-  refreshPlayers();
+  chan = sb.channel('play-' + g.matchId)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'matches', filter: 'id=eq.' + g.matchId }, (p) => onMatch(p.new))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'guesses', filter: 'match_id=eq.' + g.matchId }, async () => { await refreshGuesses(); paintOpps(); maybeReveal(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'match_players', filter: 'match_id=eq.' + g.matchId }, async () => { await refreshPlayers(); paintOpps(); })
+    .subscribe();
+  await refreshPlayers(); await refreshGuesses();
+  clearInterval(mpPoll);
+  mpPoll = setInterval(async () => {
+    if (!g?.multi) return clearInterval(mpPoll);
+    const { data } = await sb.from('matches').select('*').eq('id', g.matchId).maybeSingle();
+    if (data) onMatch(data);
+    await refreshGuesses(); paintOpps(); maybeReveal();
+  }, 2500);
+  clearInterval(tickT); tickT = setInterval(tick, 250);
+}
+function onMatch(m) {
+  if (!g?.multi) return;
+  const prevRound = g.match?.cur_round;
+  g.match = { ...g.match, ...m };
+  if (m.status === 'done') { if (!g.final) finalScreen(); return; }
+  if (m.cur_round && m.cur_round !== prevRound && m.cur_round - 1 > g.i) {
+    if (g.revealing) { g.pendingRound = m.cur_round; return; }
+    g.i = m.cur_round - 1; roundGuesses = []; loadRound();
+  }
+}
+function tick() {
+  if (!g?.multi || !g.match) return;
+  const t = $('timer'), dl = g.match.round_deadline ? new Date(g.match.round_deadline).getTime() : null;
+  if (!dl) { t.textContent = g.match.timer_on ? '30' : '∞'; t.classList.remove('low'); return; }
+  const left = Math.ceil((dl - Date.now()) / 1000);
+  t.textContent = Math.max(0, left); t.classList.toggle('low', left <= 10);
+  if (left <= 0 && !g.locked) lockIn(true);
+  if (left <= -2) maybeReveal(true);
+}
+async function maybeReveal(force = false) {
+  if (!g?.multi || g.revealing || g.revealed >= g.i + 1 || !g.locked) return;
+  const all = players.length && roundGuesses.length >= players.length;
+  if (!all && !force) return;
+  g.revealing = true; g.revealed = g.i + 1;
+  await refreshGuesses(); await refreshPlayers();
+  await showRoundReveal();
+  g.revealing = false;
+  sb.rpc('next_round', { p_match: g.matchId, p_round: g.i + 1 });
+  if (g.pendingRound) { const r = g.pendingRound; g.pendingRound = null; g.i = r - 1; roundGuesses = []; loadRound(); }
 }
 
-// ===== results =====
+// players laid out around the screen: 2 = left/right, 3 = triangle, 4 = corners, 5-6 = around
+const SPOTS = { 1: [[50, 50]], 2: [[25, 50], [75, 50]], 3: [[25, 22], [75, 22], [50, 78]], 4: [[25, 22], [75, 22], [25, 78], [75, 78]], 5: [[25, 18], [75, 18], [50, 50], [25, 82], [75, 82]], 6: [[25, 15], [75, 15], [25, 50], [75, 50], [25, 85], [75, 85]] };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function countUp(el, to, ms = 900, plus = true) {
+  const t0 = performance.now();
+  const step = (t) => { const k = Math.min(1, (t - t0) / ms), v = Math.round(to * (1 - Math.pow(1 - k, 3))); el.textContent = (plus ? '+' : '') + fmt(v); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+async function showRoundReveal() {
+  const r = g.rounds[g.i], box = $('mpReveal');
+  const ps = [...players].sort((a, b) => (a.user_id === me?.id ? -1 : b.user_id === me?.id ? 1 : 0)).slice(0, 6);
+  const G = Object.fromEntries(roundGuesses.map((x) => [x.user_id, x]));
+  const reel = Array.from({ length: 14 }, (_, i) => g.rounds[(g.i + i + 1) % g.rounds.length]).concat([r]);
+  $('mpStrip').innerHTML = reel.map((x) => `<img src="${esc(x.thumb || x.image)}" alt="">`).join('');
+  $('mpTitle').textContent = ''; $('mpYear').textContent = '····'; $('mpRound').textContent = 'Round ' + (g.i + 1) + ' / ' + ROUNDS;
+  const spots = SPOTS[ps.length] || SPOTS[6];
+  $('mpPlayers').innerHTML = ps.map((p, i) => {
+    const gu = G[p.user_id];
+    const k = !gu || !gu.pick_title ? 'bad' : gu.film_pts === FILM_MAX ? 'good' : gu.film_pts ? 'mid' : 'bad';
+    return `<div class="mp-p ${p.user_id === me?.id ? 'me' : ''}" style="left:${spots[i][0]}%;top:${spots[i][1]}%">
+      ${avatar({ username: p.profiles?.username, avatar_url: p.profiles?.avatar_url }, 'av')}
+      <b>${esc(p.profiles?.username)}</b>
+      <span class="mp-pick ${k}">${esc(gu?.pick_title || 'No film')}</span>
+      <span class="mp-y">${gu?.year ?? '—'}${gu?.year != null ? ` · ${Math.abs(gu.year - r.year)} off` : ''}</span>
+      <em data-pts="${gu ? gu.film_pts + gu.year_pts : 0}">+0</em>
+      <small data-total="${p.score}">${fmt(p.score)}</small>
+    </div>`;
+  }).join('');
+  box.hidden = false; box.classList.remove('done');
+  // 1) the film carousel spins and lands on the answer
+  const strip = $('mpStrip'); strip.style.transition = 'none'; strip.style.transform = 'translateX(0)';
+  await sleep(60);
+  const w = strip.firstElementChild?.getBoundingClientRect().width || 160;
+  strip.style.transition = 'transform 2.6s cubic-bezier(.15,.85,.2,1)';
+  strip.style.transform = `translateX(${-(reel.length - 1) * (w + 10) + (strip.parentElement.clientWidth - w) / 2}px)`;
+  // 2) the year reel rolls to the right year
+  const y0 = r.year - 40, t0 = performance.now();
+  await new Promise((res) => { const st = (t) => { const k = Math.min(1, (t - t0) / 2600), e = 1 - Math.pow(1 - k, 4); $('mpYear').textContent = Math.round(y0 + (r.year - y0) * e); if (k < 1) requestAnimationFrame(st); else res(); }; requestAnimationFrame(st); });
+  $('mpTitle').textContent = r.title; box.classList.add('done');
+  // 3) everyone's points count up
+  box.querySelectorAll('.mp-p em').forEach((el) => countUp(el, +el.dataset.pts));
+  await sleep(1000);
+  box.querySelectorAll('.mp-p small').forEach((el) => countUp(el, +el.dataset.total, 700, false));
+  await sleep(2600);
+  box.hidden = true;
+  $('scoreLbl').textContent = fmt(players.find((p) => p.user_id === me?.id)?.score ?? g.score);
+}
+async function finalScreen() {
+  g.final = true; clearInterval(tickT); clearInterval(mpPoll);
+  while (g.revealing) await sleep(200);
+  await refreshPlayers();
+  const ps = [...players].sort((a, b) => b.score - a.score);
+  const win = ps[0], tie = ps[1] && ps[1].score === win.score;
+  $('resTitle').textContent = g.mode === 'ranked' ? 'Ranked 1v1' : 'Room results';
+  $('resTotal').textContent = fmt(ps.find((p) => p.user_id === me?.id)?.score ?? g.score);
+  $('resMsg').innerHTML = tie ? '<span class="victory">Draw!</span>' : `<span class="victory">Victory: ${esc(win.profiles?.username)}${win.user_id === me?.id ? ' 🏆' : ''}</span>`;
+  $('resBoard').innerHTML = ps.map((p, i) => {
+    const d = p.elo_change == null ? '' : `<span class="d ${p.elo_change >= 0 ? 'up' : 'down'}">${p.elo_change >= 0 ? '+' : ''}${p.elo_change} MMR</span>`;
+    return `<li class="${p.user_id === me?.id ? 'me' : ''}"><span>${i + 1}. ${esc(p.profiles?.username)}</span><b>${fmt(p.score)}${d}</b></li>`;
+  }).join('');
+  $('resRecap').innerHTML = recapHtml(g.log).replace(/^<ul class="recap">|<\/ul>$/g, '');
+  $('againBtn').textContent = g.mode === 'ranked' ? 'Find new match' : 'Rematch';
+  show('results-screen');
+  if (me) sb.rpc('save_game', { p_mode: g.mode, p_difficulty: g.diff, p_score: g.score, p_rounds: g.log, p_match: g.matchId });
+  if (g.mode === 'ranked') setTimeout(async () => { await refreshPlayers(); if ($('results-screen').classList.contains('active') && g?.final) { const mine = players.find((p) => p.user_id === me?.id); if (mine?.elo_change != null) finalScreenElo(); } loadProfile(); }, 1500);
+  // follow a rematch started by someone else
+  if (g.mode === 'friends') {
+    const mid = g.matchId;
+    resPoll = setInterval(async () => {
+      const { data } = await sb.from('matches').select('rematch_id').eq('id', mid).maybeSingle();
+      if (data?.rematch_id) { clearInterval(resPoll); joinRematch(data.rematch_id); }
+    }, 2500);
+  }
+}
+async function finalScreenElo() {
+  const ps = [...players].sort((a, b) => b.score - a.score);
+  $('resBoard').innerHTML = ps.map((p, i) => {
+    const d = p.elo_change == null ? '' : `<span class="d ${p.elo_change >= 0 ? 'up' : 'down'}">${p.elo_change >= 0 ? '+' : ''}${p.elo_change} MMR</span>`;
+    return `<li class="${p.user_id === me?.id ? 'me' : ''}"><span>${i + 1}. ${esc(p.profiles?.username)}</span><b>${fmt(p.score)}${d}</b></li>`;
+  }).join('');
+}
+async function joinRematch(id) {
+  const { data: m } = await sb.from('matches').select('*').eq('id', id).maybeSingle();
+  if (!m) return;
+  cleanup(); openLobby(m); toast('Rematch!');
+}
+
+// ===== solo results =====
 let resPoll = null;
 async function endGame() {
   const total = g.score;
   $('resTotal').textContent = fmt(total);
-  $('resTitle').textContent = g.mode === 'ranked' ? 'Ranked match' : g.mode === 'friends' ? 'Room results' : 'Solo · ' + g.diff;
+  $('resTitle').textContent = 'Solo · ' + g.diff;
   $('resMsg').textContent = total >= 8000 ? 'Cinephile level.' : total >= 5000 ? 'Solid eye for film.' : total >= 2500 ? 'Not bad, keep watching!' : 'Time for a movie marathon.';
   $('resRecap').innerHTML = recapHtml(g.log).replace(/^<ul class="recap">|<\/ul>$/g, '');
   $('resBoard').innerHTML = '';
-  $('againBtn').textContent = g.mode === 'ranked' ? 'Find new match' : g.mode === 'friends' ? 'Back to friends' : 'Play again';
+  $('againBtn').textContent = 'Play again';
   show('results-screen');
-  if (me) sb.rpc('save_game', { p_mode: g.mode, p_difficulty: g.diff, p_score: total, p_rounds: g.log, p_match: g.matchId ?? null }).then(({ data }) => {
-    if (data && data.rating_change != null) { const d = data.rating_change; $('resMsg').textContent += ` Rating ${d >= 0 ? '+' : ''}${d} · +${fmt(data.league_points)} league points.`; loadProfile(); }
+  if (me) sb.rpc('save_game', { p_mode: 'solo', p_difficulty: g.diff, p_score: total, p_rounds: g.log, p_match: null }).then(({ data }) => {
+    if (data && data.rating_change != null) { const d = data.rating_change; $('resMsg').textContent += ` Rating ${d >= 0 ? '+' : ''}${d}.`; loadProfile(); }
   });
-  if (g.matchId) {
-    await sb.rpc('finish_match', { p_match: g.matchId, p_score: total });
-    await refreshPlayers();
-    resPoll = setInterval(() => { refreshPlayers(); if (g?.mode === 'ranked') sb.rpc('claim_forfeit', { p_match: g.matchId }); }, 5000);
-  } else if (!me) $('resMsg').textContent += ' Create an account to keep your stats.';
-  loadProfile();
+  else $('resMsg').textContent += ' Create an account to keep your stats.';
 }
-function renderBoard() {
-  const waiting = players.some((p) => !p.finished);
-  $('resBoard').innerHTML = players.map((p) => {
-    const d = p.elo_change == null ? '' : `<span class="d ${p.elo_change >= 0 ? 'up' : 'down'}">${p.elo_change >= 0 ? '+' : ''}${p.elo_change}</span>`;
-    return `<li class="${p.user_id === me?.id ? 'me' : ''} ${p.finished ? '' : 'wait'}"><span>${esc(p.profiles?.username)}${p.finished ? '' : ' · playing…'}</span><b>${fmt(p.score)}${d}</b></li>`;
-  }).join('');
-  if (!waiting && players.length) {
-    clearInterval(resPoll);
-    if (g?.mode === 'ranked' && players.length > 1) $('resMsg').textContent = players[0].score === players[1].score ? 'Draw!' : players[0].user_id === me?.id ? 'You won!' : 'You lost this one.';
-    loadProfile();
+$('againBtn').onclick = async () => {
+  const mode = g?.mode, diff = g?.diff, mid = g?.matchId;
+  if (mode === 'friends' && mid) {
+    loading('Setting up the rematch…');
+    try {
+      const rounds = await getRounds(diff || 'normal');
+      const { data: nid, error } = await sb.rpc('rematch', { p_match: mid, p_rounds: rounds });
+      if (error) throw error;
+      return joinRematch(nid);
+    } catch (e) { toast(e.message); return home(); }
   }
-}
-$('againBtn').onclick = () => {
-  const mode = g?.mode, diff = g?.diff;
   cleanup();
   if (mode === 'ranked') return startRanked();
-  if (mode === 'friends') return show('tab-friends');
   startSolo(diff || 'normal');
 };
 $('homeBtn').onclick = home;
