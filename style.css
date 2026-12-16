@@ -370,3 +370,20 @@ h3{font-size:18px}
 #search{-webkit-appearance:none;appearance:none}
 /* while typing, hide the HUD bits the result list would collide with */
 body.kb-open .opps,body.kb-open .zoom-hint{opacity:0}
+
+/* ===== v7: compact home ===== */
+.hero{padding:8px 2px 2px}
+.hero h1{font-size:clamp(30px,8.4vw,42px);line-height:1.02}
+.hero h1 span{display:block;font-size:.52em;font-weight:600;color:var(--mute);margin-top:8px;letter-spacing:0}
+.marquee.on{height:150px}
+.mq-row img{height:70px}
+.modes{grid-template-columns:1fr 1fr;gap:10px}
+.mode{min-height:118px;transform:skewY(-3deg);border-radius:20px}
+.mode>*{transform:skewY(3deg)}
+.mode:active{transform:skewY(-3deg) scale(.97)}
+.mode.big{grid-column:1/-1;min-height:140px;padding:20px 22px}
+.mode.big .m-title{font-size:30px}
+.m-kick{font-size:12px;font-weight:700;letter-spacing:.02em;color:#fde4ff;opacity:.9}
+.mode.ranked{background:linear-gradient(150deg,#3b2186,#6d28d9)}
+.mode.friends{grid-column:auto;min-height:118px;background:linear-gradient(150deg,#5b1f8a,#a21caf)}
+:root[data-theme=light] .mode.friends{background:linear-gradient(150deg,#7c3aed,#c026d3)}

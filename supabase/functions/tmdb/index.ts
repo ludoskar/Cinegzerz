@@ -33,14 +33,28 @@ const PRESETS: Record<string, { params: Record<string, string | number>; pages: 
   easy: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 8000 }, pages: [1, 15] },
   normal: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 2500 }, pages: [1, 40] },
   hard: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 400, 'vote_count.lte': 3000 }, pages: [1, 80] },
+  // ranked: harder as you climb (Bronze, Silver, Gold, Master, Cinephile)
+  rank0: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 12000 }, pages: [1, 8] },
+  rank1: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 6000 }, pages: [1, 20] },
+  rank2: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 2500 }, pages: [1, 40] },
+  rank3: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 900, 'vote_count.lte': 5000 }, pages: [1, 60] },
+  rank4: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 300, 'vote_count.lte': 2500 }, pages: [1, 100] },
 };
+// at the top tiers, pick less obvious frames (further down TMDB's list of stills)
+const DEEP: Record<string, number> = { hard: 3, rank3: 3, rank4: 5 };
 
 // One call: details + clean frames + related films (for partial points)
-async function buildRound(f: any) {
-  const d = await tmdb(`/movie/${f.id}`, { append_to_response: 'images,recommendations,similar', include_image_language: 'null' });
+function people(d: any) {
+  return {
+    directors: (d.credits?.crew ?? d.crew ?? []).filter((c: any) => c.job === 'Director').map((c: any) => c.id),
+    cast: (d.credits?.cast ?? d.cast ?? []).slice(0, 6).map((c: any) => c.id),
+  };
+}
+async function buildRound(f: any, deep = 0) {
+  const d = await tmdb(`/movie/${f.id}`, { append_to_response: 'images,recommendations,similar,credits', include_image_language: 'null' });
   let list = (d.images?.backdrops ?? []).filter((b: any) => !b.iso_639_1 && b.width >= 1280);
   if (list.length < 2) return null;
-  list = list.slice(1, 12);
+  list = list.slice(Math.min(1 + deep, list.length - 1), 14 + deep);
   const still = list[rnd(0, list.length - 1)];
   let collection: number[] = [];
   if (d.belongs_to_collection?.id) {
@@ -54,7 +68,7 @@ async function buildRound(f: any) {
     thumb: IMG + 'w300' + still.file_path,
     ratio: still.aspect_ratio,
     genres: (d.genres ?? []).map((g: any) => g.id),
-    collection, related,
+    collection, related, ...people(d),
     popularity: Math.round(d.popularity ?? 0),
   };
 }
@@ -71,7 +85,7 @@ async function rounds(difficulty: string, n: number) {
     const films = (res.results ?? []).filter((f: any) => !seen.has(f.id) && f.release_date).sort(() => Math.random() - 0.5);
     for (const f of films.slice(0, 3)) {
       seen.add(f.id);
-      const r = await buildRound(f).catch(() => null);
+      const r = await buildRound(f, DEEP[difficulty] ?? 0).catch(() => null);
       if (r) { out.push(r); break; }
     }
   }
@@ -84,16 +98,38 @@ Deno.serve(async (req) => {
   const a = u.searchParams.get('a');
   try {
     if (a === 'search') {
+      // search English and French titles at once ("Le Monde de Ralph" finds Wreck-It Ralph)
       const q = (u.searchParams.get('q') ?? '').trim().slice(0, 80);
       if (q.length < 2) return json({ results: [] });
-      const res = await tmdb('/search/movie', { query: q, include_adult: 'false' });
-      const results = (res.results ?? [])
+      const [en, fr] = await Promise.all([
+        tmdb('/search/movie', { query: q, include_adult: 'false', language: 'en-US' }),
+        tmdb('/search/movie', { query: q, include_adult: 'false', language: 'fr-FR' }),
+      ]);
+      const byId = new Map<number, any>();
+      for (const f of en.results ?? []) byId.set(f.id, { ...f, en_title: f.title });
+      for (const f of fr.results ?? []) {
+        const cur = byId.get(f.id);
+        if (cur) cur.fr_title = f.title;
+        else byId.set(f.id, { ...f, en_title: f.original_language === 'en' ? f.original_title : f.title, fr_title: f.title });
+      }
+      // titles of English-only hits in French, when TMDB has them in the French list
+      const all = [...byId.values()];
+      const results = all
         .filter((f: any) => f.release_date)
-        .filter((f: any, _i: number, all: any[]) => (f.vote_count ?? 0) >= 25 || all.filter((x: any) => (x.vote_count ?? 0) >= 25).length < 3)
+        .filter((f: any) => (f.vote_count ?? 0) >= 25 || all.filter((x: any) => (x.vote_count ?? 0) >= 25).length < 3)
         .sort((x: any, y: any) => (y.vote_count ?? 0) * 0.002 + (y.popularity ?? 0) - ((x.vote_count ?? 0) * 0.002 + (x.popularity ?? 0)))
         .slice(0, 8)
-        .map((f: any) => ({ id: f.id, title: f.title, year: year(f.release_date), genres: f.genre_ids ?? [], poster: f.poster_path ? IMG + 'w92' + f.poster_path : null }));
+        .map((f: any) => ({
+          id: f.id, title: f.en_title, alt: f.fr_title && f.fr_title !== f.en_title ? f.fr_title : null,
+          year: year(f.release_date), genres: f.genre_ids ?? [], poster: f.poster_path ? IMG + 'w92' + f.poster_path : null,
+        }));
       return json({ results }, 200, 3600);
+    }
+    if (a === 'credits') {
+      const id = parseInt(u.searchParams.get('id') ?? '0');
+      if (!id) return json({ directors: [], cast: [] });
+      const c = await tmdb(`/movie/${id}/credits`);
+      return json(people(c), 200, 86400);
     }
     if (a === 'banner') {
       // a handful of trending film stills for the home screen (no titles shown)

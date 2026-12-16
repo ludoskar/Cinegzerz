@@ -27,32 +27,22 @@
   </header>
   <div class="marquee" id="marquee" aria-hidden="true"><div class="mq-row" id="mq1"></div><div class="mq-row rev" id="mq2"></div></div>
   <div class="hero">
-    <h1>One frame.<br>Name the film.<br>Nail the year.</h1>
-    <p class="sub">5 stills per game · up to 10,000 points</p>
+    <h1>One frame. <span>Name the film, nail the year.</span></h1>
   </div>
   <div class="modes">
     <button class="mode big" data-go="solo">
+      <span class="m-kick">Play now</span>
       <span class="m-title">Solo</span>
       <span class="m-desc">Easy, normal or hard · no timer</span>
-      <span class="m-tag">Classic</span>
-    </button>
-    <button class="mode hard" data-go="hard">
-      <span class="m-title">Hard mode</span>
-      <span class="m-desc">Deep cuts and older films</span>
     </button>
     <button class="mode ranked" data-go="ranked">
       <span class="m-title">Ranked</span>
-      <span class="m-desc">1v1 · win ELO</span>
+      <span class="m-desc">1v1 · climb the leagues</span>
     </button>
     <button class="mode friends" data-go="friends">
-      <span class="m-title">Play with friends</span>
-      <span class="m-desc">Private room with a 5-letter code</span>
+      <span class="m-title">Friends</span>
+      <span class="m-desc">Private room · up to 6</span>
     </button>
-  </div>
-  <div class="rules">
-    <div><b>1,200</b><span>right film</span></div>
-    <div><b>800</b><span>exact year</span></div>
-    <div><b>+</b><span>partial points for a close film</span></div>
   </div>
   <p class="credit">Film data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
 </section>
@@ -76,7 +66,7 @@
 
   <div id="rk-mmr" hidden>
     <div class="elo-card">
-      <div><span class="muted small">Your 1v1 MMR</span><b id="myElo">—</b><span class="muted small" id="myRecord">Sign in to play ranked</span></div>
+      <div><span class="muted small">Ranked points</span><b id="myElo">—</b><span class="muted small" id="myRecord">Sign in to play ranked</span></div>
       <button class="cta" id="findMatch">Find a match</button>
     </div>
     <ol class="lb" id="lbList"></ol>

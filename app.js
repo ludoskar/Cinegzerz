@@ -115,7 +115,7 @@ async function loadProfile() {
 }
 function renderChip() {
   const c = $('userChip');
-  if (prof) c.innerHTML = esc(prof.username) + '<span class="elo">' + prof.elo + '</span>';
+  if (prof) c.innerHTML = esc(prof.username) + '<span class="elo">' + (prof.rp ?? 0) + '</span>';
   else c.textContent = 'Sign in';
 }
 $('userChip').onclick = () => show('tab-account');
@@ -192,15 +192,15 @@ function loadRanked() {
   if (rkView === 'league') loadLeague();
   if (rkView === 'rating') { $('myRating').textContent = prof ? prof.rating : '—'; loadBoard('rating', $('ratingList')); }
   if (rkView === 'mmr') {
-    $('myElo').textContent = prof ? prof.elo : '—';
+    $('myElo').textContent = prof ? prof.rp : '—';
     $('myRecord').textContent = prof ? `${prof.ranked_wins}W · ${prof.ranked_games - prof.ranked_wins}L · random opponent online` : 'Sign in to play ranked';
-    loadBoard('elo', $('lbList'));
+    loadBoard('rp', $('lbList'));
   }
 }
 $('findMatch').onclick = () => needAuth() && startRanked();
 async function loadBoard(key, el) {
   el.innerHTML = '<li>Loading…</li>';
-  const { data, error } = await sb.from('profiles').select('id, username, avatar_url, elo, rating, league_level').order(key, { ascending: false }).limit(50);
+  const { data, error } = await sb.from('profiles').select('id, username, avatar_url, elo, rp, rating, league_level').order(key, { ascending: false }).limit(50);
   if (error) return el.innerHTML = `<li>${esc(error.message)}</li>`;
   el.innerHTML = (data || []).map((p) => `<li class="${p.id === me?.id ? 'me' : ''}" data-u="${esc(p.id)}">${avatar(p)}<span>${esc(p.username)}</span>${badge(p.league_level, 24)}<b>${fmt(p[key])}</b></li>`).join('') || '<li>No players yet. Be the first!</li>';
 }
@@ -238,7 +238,8 @@ let searchPoll = null, searchTimeout = null;
 async function startRanked() {
   loading('Picking films…');
   try {
-    const rounds = await getRounds('normal');
+    // stills get harder as you climb: classics in Bronze, deep cuts in Cinephile
+    const rounds = await getRounds('rank' + tierOf(prof?.league_level ?? 0));
     const { data: m, error } = await sb.rpc('find_ranked', { p_rounds: rounds });
     if (error) throw error;
     if (m.status === 'playing') return beginGame({ mode: 'ranked', diff: 'normal', rounds: m.rounds, matchId: m.id, match: m });
@@ -524,7 +525,7 @@ function statsHtml(p, games, own) {
   let h = `<div class="rank-row">
     <div>${badge(p.league_level, 40)}<b>${TIERS[p.league_level]}</b><span>League</span></div>
     <div><b class="big">${p.rating}</b><span>Rating</span></div>
-    <div><b class="big">${p.elo}</b><span>1v1 MMR</span></div>
+    <div><b class="big">${p.rp ?? 0}</b><span>Ranked pts</span></div>
   </div>
   <div class="stats four">
     <div><b>${games.length}</b><span>Games</span></div>
@@ -659,7 +660,7 @@ search.addEventListener('input', () => {
       const { results } = await api({ a: 'search', q });
       if (seq !== searchSeq) return;
       lastResults = results;
-      resultsEl.innerHTML = results.length ? results.map((f, i) => `<li data-i="${i}">${f.poster ? `<img src="${esc(f.poster)}" alt="" loading="lazy">` : '<div class="noimg"></div>'}<div><b>${esc(f.title)}</b><span>${esc((f.genres || []).map((x) => GENRES[x]).filter(Boolean).slice(0, 2).join(' · ') || 'Movie')}</span></div></li>`).join('') : '<li class="hint">No film found</li>';
+      resultsEl.innerHTML = results.length ? results.map((f, i) => `<li data-i="${i}">${f.poster ? `<img src="${esc(f.poster)}" alt="" loading="lazy">` : '<div class="noimg"></div>'}<div><b>${esc(f.title)}</b><span>${f.alt ? esc(f.alt) + ' · ' : ''}${esc((f.genres || []).map((x) => GENRES[x]).filter(Boolean).slice(0, 2).join(' · ') || 'Movie')}</span></div></li>`).join('') : '<li class="hint">No film found</li>';
     } catch (e) { resultsEl.innerHTML = `<li class="hint">${esc(e.message)}</li>`; }
   }, 250);
 });
@@ -669,7 +670,11 @@ function setPick(f, keepText = false) {
   pick = f || null;
   $('island').classList.toggle('picked', !!pick);
   $('clearPick').hidden = !pick;
-  if (pick) { search.value = pick.title; resultsEl.innerHTML = ''; search.blur(); }
+  if (pick) {
+    search.value = pick.title; resultsEl.innerHTML = ''; search.blur();
+    const p = pick;
+    if (!p.directors) api({ a: 'credits', id: p.id }).then((c) => { p.directors = c.directors; p.cast = c.cast; }).catch(() => {});
+  }
   else if (!keepText) search.value = '';
 }
 $('clearPick').onclick = () => { setPick(null); search.focus(); };
@@ -689,20 +694,26 @@ if (window.visualViewport) {
 }
 
 // ===== scoring =====
-// film: 1,200 exact · 600 same franchise · 360 very similar film · up to 240 for shared genres
+// film: 1,200 exact · 600 same franchise · 450 same director · 360 very similar film or 2+ shared actors
+//       · 240 one shared actor · up to 240 for shared genres. The best link counts.
 function filmScore(r, p) {
   if (!p) return { pts: 0, k: 'none' };
   if (p.id === r.id) return { pts: FILM_MAX, k: 'exact' };
-  if ((r.collection || []).includes(p.id)) return { pts: 600, k: 'franchise', note: 'Same franchise: half points' };
-  if ((r.related || []).includes(p.id)) return { pts: 360, k: 'close', note: 'Very similar film: partial points' };
+  const opts = [{ pts: 0, k: 'wrong' }];
+  if ((r.collection || []).includes(p.id)) opts.push({ pts: 600, k: 'franchise', note: 'Same franchise: half points' });
+  const dir = (p.directors || []).some((x) => (r.directors || []).includes(x));
+  if (dir) opts.push({ pts: 450, k: 'director', note: 'Same director: partial points' });
+  if ((r.related || []).includes(p.id)) opts.push({ pts: 360, k: 'close', note: 'Very similar film: partial points' });
+  const actors = (p.cast || []).filter((x) => (r.cast || []).includes(x)).length;
+  if (actors >= 2) opts.push({ pts: 360, k: 'cast', note: `Shares ${actors} lead actors: partial points` });
+  else if (actors === 1) opts.push({ pts: 240, k: 'cast', note: 'Shares a lead actor: a few points' });
   const a = new Set(r.genres || []), b = new Set(p.genres || []);
   const inter = [...a].filter((x) => b.has(x));
   if (inter.length) {
     const j = inter.length / new Set([...a, ...b]).size;
-    const pts = Math.max(40, Math.round(240 * j / 10) * 10);
-    return { pts, k: 'genre', note: 'Same genre (' + inter.map((x) => GENRES[x]).filter(Boolean).join(', ') + '): a few points' };
+    opts.push({ pts: Math.max(40, Math.round(240 * j / 10) * 10), k: 'genre', note: 'Same genre (' + inter.map((x) => GENRES[x]).filter(Boolean).join(', ') + '): a few points' });
   }
-  return { pts: 0, k: 'wrong' };
+  return opts.sort((x, y) => y.pts - x.pts)[0];
 }
 // year: bell-shaped. 1 year off ≈ -1%, 5 off ≈ -23%, 10 off ≈ -64%, 20 off ≈ nothing
 function yearScore(guess, real) { if (guess == null) return 0; const d = Math.abs(guess - real); return Math.round(YEAR_MAX * Math.exp(-(d * d) / 98) / 5) * 5; }
@@ -797,7 +808,7 @@ $('quitYes').onclick = async () => {
 let players = [], roundGuesses = [], mpPoll = null, tickT = null;
 async function refreshPlayers() {
   if (!g?.matchId) return;
-  const { data } = await sb.from('match_players').select('user_id, score, finished, elo_change, joined_at, profiles(username, avatar_url, elo)').eq('match_id', g.matchId).order('joined_at');
+  const { data } = await sb.from('match_players').select('user_id, score, finished, elo_change, rp_change, joined_at, profiles(username, avatar_url, elo)').eq('match_id', g.matchId).order('joined_at');
   players = data || [];
 }
 async function refreshGuesses() {
@@ -918,14 +929,14 @@ async function finalScreen() {
   const why = g.match?.ended_reason ? `<span class="muted">${esc(g.match.ended_reason)}</span>` : '';
   $('resMsg').innerHTML = why + (tie ? '<span class="victory">Draw!</span>' : `<span class="victory">Victory: ${esc(win.profiles?.username)}${win.user_id === me?.id ? ' 🏆' : ''}</span>`);
   $('resBoard').innerHTML = ps.map((p, i) => {
-    const d = p.elo_change == null ? '' : `<span class="d ${p.elo_change >= 0 ? 'up' : 'down'}">${p.elo_change >= 0 ? '+' : ''}${p.elo_change} MMR</span>`;
+    const d = p.rp_change == null ? '' : `<span class="d ${p.rp_change >= 0 ? 'up' : 'down'}">${p.rp_change >= 0 ? '+' : ''}${p.rp_change} pts</span>`;
     return `<li class="${p.user_id === me?.id ? 'me' : ''}"><span>${i + 1}. ${esc(p.profiles?.username)}</span><b>${fmt(p.score)}${d}</b></li>`;
   }).join('');
   $('resRecap').innerHTML = recapHtml(g.log).replace(/^<ul class="recap">|<\/ul>$/g, '');
   $('againBtn').textContent = g.mode === 'ranked' ? 'Find new match' : 'Rematch';
   show('results-screen');
   if (me) fire(sb.rpc('save_game', { p_mode: g.mode, p_difficulty: g.diff, p_score: g.score, p_rounds: g.log, p_match: g.matchId }));
-  if (g.mode === 'ranked') setTimeout(async () => { await refreshPlayers(); if ($('results-screen').classList.contains('active') && g?.final) { const mine = players.find((p) => p.user_id === me?.id); if (mine?.elo_change != null) finalScreenElo(); } loadProfile(); }, 1500);
+  if (g.mode === 'ranked') setTimeout(async () => { await refreshPlayers(); if ($('results-screen').classList.contains('active') && g?.final) { const mine = players.find((p) => p.user_id === me?.id); if (mine?.rp_change != null) finalScreenElo(); } loadProfile(); }, 1500);
   // follow a rematch started by someone else
   if (g.mode === 'friends') {
     const mid = g.matchId;
@@ -938,7 +949,7 @@ async function finalScreen() {
 async function finalScreenElo() {
   const ps = [...players].sort((a, b) => b.score - a.score);
   $('resBoard').innerHTML = ps.map((p, i) => {
-    const d = p.elo_change == null ? '' : `<span class="d ${p.elo_change >= 0 ? 'up' : 'down'}">${p.elo_change >= 0 ? '+' : ''}${p.elo_change} MMR</span>`;
+    const d = p.rp_change == null ? '' : `<span class="d ${p.rp_change >= 0 ? 'up' : 'down'}">${p.rp_change >= 0 ? '+' : ''}${p.rp_change} pts</span>`;
     return `<li class="${p.user_id === me?.id ? 'me' : ''}"><span>${i + 1}. ${esc(p.profiles?.username)}</span><b>${fmt(p.score)}${d}</b></li>`;
   }).join('');
 }
