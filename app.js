@@ -157,7 +157,7 @@ sb.auth.onAuthStateChange((_ev, session) => {
   me = session?.user ?? null;
   setTimeout(async () => {
     await loadProfile();
-    listenInvites(); startPresence();
+    listenInvites(); startPresence(); subscribePush();
     if (document.querySelector('.screen.tab.active')) show(currentTab);
   }, 0);
 });
@@ -315,7 +315,7 @@ async function loadFriends() {
   const friends = rows.filter((r) => r.status === 'accepted').map((r) => P[r.requester === me.id ? r.addressee : r.requester]).filter(Boolean).sort((a, b) => (online.has(b.id) - online.has(a.id)) || (b.elo - a.elo));
   $('onlineCount').textContent = friends.length ? `· ${friends.filter((f) => online.has(f.id)).length} online` : '';
   const av = (p) => avatar(p);
-  const { data: invs } = await sb.from('invites').select('id, from_user, created_at, profiles!invites_from_user_fkey(username)').eq('to_user', me.id).eq('status', 'pending').gt('created_at', new Date(Date.now() - 15 * 60000).toISOString());
+  const { data: invs } = await sb.from('invites').select('id, from_user, created_at, profiles!invites_from_user_fkey(username)').eq('to_user', me.id).eq('status', 'pending').gt('created_at', new Date(Date.now() - 30 * 60000).toISOString());
   $('requests').innerHTML = (invs || []).map((i) => `<li><div class="av">${esc((i.profiles?.username || '?')[0].toUpperCase())}</div><div class="nm">${esc(i.profiles?.username)}<span>challenges you to a game</span></div><button class="mini" data-inv="${esc(i.id)}">Join</button><button class="mini alt" data-invno="${esc(i.id)}">✕</button></li>`).join('') + incoming.map((r) => { const p = P[r.requester]; return `<li>${av(p)}<div class="nm">${esc(p?.username)}<span>wants to be your friend</span></div><button class="mini" data-acc="${esc(r.requester)}">Accept</button><button class="mini alt" data-dec="${esc(r.requester)}">✕</button></li>`; }).join('')
     + outgoing.map((r) => { const p = P[r.addressee]; return `<li>${av(p)}<div class="nm">${esc(p?.username)}<span>Request sent</span></div></li>`; }).join('');
   $('friendList').innerHTML = friends.length ? friends.map((p) => `<li><div class="av-wrap">${av(p)}<i class="dot ${online.has(p.id) ? 'on' : ''}"></i></div><button class="nm" data-view="${esc(p.id)}">${esc(p.username)}<span>${online.has(p.id) ? '<b class="on-t">Online</b>' : 'Seen ' + ago(p.last_seen)} · ${TIERS[p.league_level]}</span></button><button class="mini" data-chal="${esc(p.id)}" data-name="${esc(p.username)}">Challenge</button></li>`).join('') : '<li><span class="nm"><span>No friends yet. Add one by username.</span></span></li>';
@@ -323,10 +323,13 @@ async function loadFriends() {
 $('addFriend').onsubmit = async (e) => {
   e.preventDefault();
   if (!needAuth()) return;
-  const { data, error } = await sb.rpc('add_friend', { p_username: $('friendName').value });
+  const name = $('friendName').value.trim();
+  const { data, error } = await sb.rpc('add_friend', { p_username: name });
   if (error) return toast(error.message);
   $('friendName').value = '';
   toast(data === 'accepted' ? 'You are now friends!' : 'Friend request sent');
+  const { data: t } = await sb.from('profiles').select('id').ilike('username', name).maybeSingle();
+  if (t) push({ type: 'friend', to: t.id });
   loadFriends();
 };
 $('tab-friends').addEventListener('click', async (e) => {
@@ -348,6 +351,8 @@ async function challenge(friendId, name) {
     if (error) throw error;
     const r = await sb.rpc('invite_friend', { p_match: m.id, p_to: friendId });
     if (r.error) throw r.error;
+    const { data: inv } = await sb.from('invites').select('id').eq('match_id', m.id).eq('to_user', friendId).maybeSingle();
+    if (inv) push({ type: 'invite', invite_id: inv.id });
     openLobby(m);
     $('waitHost').hidden = false; $('waitHost').textContent = 'Invite sent to ' + name + '. Start when they join.';
   } catch (e) { toast(e.message); show('tab-friends'); }
@@ -389,9 +394,24 @@ $('notifBtn').onclick = async () => {
   if (!('Notification' in window)) return;
   if (Notification.permission === 'denied') return toast('Notifications are blocked: allow them in your browser settings');
   const r = await Notification.requestPermission(); paintNotif();
-  if (r === 'granted') notify('Notifications are on', 'You will hear about challenges from friends.');
+  if (r === 'granted') { await subscribePush(); notify('Notifications are on', 'You will hear about challenges and friend requests, even with the app closed.'); }
 };
 paintNotif();
+const VAPID = 'BHswXPAMDExUWKJ8Mhp1u6g2kE7lBM5GJtzGRbTqec3pT_Ph6tylIrwNK0337XWha02E3DrZz54_neP3oNNRc1I';
+function push(body) { sb.functions.invoke('notify', { body }).catch(() => {}); }
+async function subscribePush() {
+  try {
+    if (!me || !('PushManager' in window) || Notification.permission !== 'granted') return;
+    const reg = swReg || await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const raw = atob(VAPID.replace(/-/g, '+').replace(/_/g, '/'));
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
+    }
+    const j = sub.toJSON();
+    await sb.rpc('save_push_sub', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+  } catch (e) { console.warn('push', e); }
+}
 function notify(title, body) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const o = { body, icon: 'icon.png', badge: 'icon.png' };
@@ -404,7 +424,6 @@ async function listenInvites() {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'invites', filter: 'to_user=eq.' + me.id }, async (p) => {
       const { data: from } = await sb.from('profiles').select('username').eq('id', p.new.from_user).maybeSingle();
       const name = from?.username || 'A friend';
-      notify(name + ' challenges you!', 'Open Cinegzer to play the same 5 stills.');
       if (g) { toast(name + ' challenged you. Check the Friends tab after this game.', 4000); return; }
       pendingInvite = p.new.id;
       $('invAv').textContent = name[0].toUpperCase();
@@ -745,5 +764,5 @@ $('againBtn').onclick = () => {
 };
 $('homeBtn').onclick = home;
 
-show('tab-play');
+show(location.hash === '#friends' ? 'tab-friends' : 'tab-play');
 }
