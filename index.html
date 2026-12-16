@@ -94,6 +94,7 @@
       <button class="cta small">Join</button>
     </form>
   </div>
+  <button class="share-card" id="shareBtn"><b>Share with friends</b><span>Send your link: they install Cinegzer and you're friends instantly</span></button>
   <div class="card">
     <h3>Your friends <span class="muted small" id="onlineCount"></span></h3>
     <form id="addFriend" class="join">
@@ -158,6 +159,7 @@
     <p class="muted">Share this code</p>
     <button class="code" id="roomCode">-----</button>
     <p class="muted small" id="copyHint">Tap to copy</p>
+    <button class="ghost" id="shareRoom">Share room link</button>
     <div class="card lobby-opts" id="lobbyOpts">
       <p class="muted small">Difficulty</p>
       <div class="seg" id="lobbyDiff"><button data-d="easy">Easy</button><button data-d="normal" class="on">Normal</button><button data-d="hard">Hard</button></div>
@@ -229,6 +231,7 @@
 <!-- ===== SHEETS ===== -->
 <div class="sheet" id="reveal" hidden>
   <div class="sheet-card">
+    <img class="rv-img" id="rvImg" alt="">
     <p class="muted small" id="rvRound">Round 1</p>
     <h2 id="rvTitle">Title</h2>
     <p class="rv-year" id="rvYear">1999</p>

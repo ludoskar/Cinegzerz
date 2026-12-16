@@ -15,6 +15,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
 
 let me = null, prof = null, g = null, chan = null;
+// Supabase requests only go out once awaited: fire() sends one without waiting for it
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const fire = (q) => Promise.resolve(q).then((r) => { if (r && r.error) console.warn(r.error); return r; }, (e) => console.warn(e));
 const TIERS = ['Bronze III', 'Bronze II', 'Bronze I', 'Silver III', 'Silver II', 'Silver I', 'Gold III', 'Gold II', 'Gold I', 'Master', 'Cinephile III', 'Cinephile II', 'Cinephile I'];
 const TIER_COL = [['#f0a868', '#8a4b1c'], ['#f2f5fa', '#7d8aa3'], ['#ffe27a', '#b07d0f'], ['#d8b4fe', '#6d28d9'], ['#f5b3ff', '#c026d3']];
 const tierOf = (l) => (l < 3 ? 0 : l < 6 ? 1 : l < 9 ? 2 : l === 9 ? 3 : 4);
@@ -157,7 +160,7 @@ sb.auth.onAuthStateChange((_ev, session) => {
   me = session?.user ?? null;
   setTimeout(async () => {
     await loadProfile();
-    listenInvites(); startPresence(); subscribePush();
+    listenInvites(); startPresence(); subscribePush(); handleLink();
     if (document.querySelector('.screen.tab.active')) show(currentTab);
   }, 0);
 });
@@ -371,6 +374,39 @@ $('tab-friends').addEventListener('click', async (e) => {
   if (t.dataset.invno) { await answerInvite(t.dataset.invno, false); loadFriends(); }
 });
 
+// ===== share links: ?add=username (become friends) · ?room=CODE (join a room) =====
+const SITE = location.origin + location.pathname;
+async function shareLink(url, text) {
+  try { if (navigator.share) { await navigator.share({ title: 'Cinegzer', text, url }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(text + ' ' + url); toast('Link copied, paste it to your friends'); } catch { toast(url, 6000); }
+}
+$('shareBtn').onclick = () => {
+  if (!prof) { needAuth(); return; }
+  shareLink(SITE + '?add=' + encodeURIComponent(prof.username), `Guess the movie and the year from one frame. Add me on Cinegzer: ${prof.username}`);
+};
+$('shareRoom').onclick = () => lobbyMatch && shareLink(SITE + '?room=' + lobbyMatch.code, `Join my Cinegzer room, code ${lobbyMatch.code}`);
+const params = new URLSearchParams(location.search);
+let pendingLink = params.get('add') ? { add: params.get('add') } : params.get('room') ? { room: params.get('room') } : null;
+if (pendingLink) history.replaceState(null, '', location.pathname);
+async function handleLink() {
+  if (!pendingLink) return;
+  if (!me) { show('tab-account'); toast(pendingLink.add ? `Create an account to add ${pendingLink.add}` : 'Create an account to join the room', 4000); return; }
+  const l = pendingLink; pendingLink = null;
+  if (l.add && l.add.toLowerCase() !== prof?.username.toLowerCase()) {
+    const { data, error } = await sb.rpc('add_friend', { p_username: l.add });
+    if (error) return toast(error.message);
+    toast(data === 'accepted' ? `You and ${l.add} are now friends!` : `Friend request sent to ${l.add}`);
+    const { data: t } = await sb.from('profiles').select('id').ilike('username', l.add).maybeSingle();
+    if (t) push({ type: 'friend', to: t.id });
+    show('tab-friends');
+  }
+  if (l.room) {
+    const { data: m, error } = await sb.rpc('join_room', { p_code: l.room });
+    if (error) return toast(error.message);
+    openLobby(m);
+  }
+}
+
 // ===== friend challenges =====
 async function challenge(friendId, name) {
   loading('Setting up a game with ' + name + '…');
@@ -408,7 +444,7 @@ function startPresence() {
     online.clear(); Object.keys(presChan.presenceState()).forEach((k) => online.add(k));
     if (currentTab === 'tab-friends') loadFriends();
   }).subscribe((st) => { if (st === 'SUBSCRIBED') presChan.track({ at: Date.now() }); });
-  sb.rpc('touch'); touchT = setInterval(() => sb.rpc('touch'), 60000);
+  fire(sb.rpc('touch')); touchT = setInterval(() => fire(sb.rpc('touch')), 60000);
 }
 // notifications (shown through the service worker so they also work on Android)
 let swReg = null;
@@ -706,13 +742,19 @@ function lockIn(timeout = false) {
   g.log.push({ id: r.id, title: r.title, year: r.year, thumb: r.thumb || r.image, genres: r.genres || [], pick: pick ? { id: pick.id, title: pick.title } : null, y: yGuess, fp: f.pts, yp, k: f.k });
   if (g.multi) {
     g.myGuess = { f, yp };
-    sb.rpc('submit_guess', { p_match: g.matchId, p_round: g.i + 1, p_pick_id: pick?.id ?? null, p_pick_title: pick?.title ?? null, p_year: yGuess, p_film: f.pts, p_year_pts: yp });
+    const args = { p_match: g.matchId, p_round: g.i + 1, p_pick_id: pick?.id ?? null, p_pick_title: pick?.title ?? null, p_year: yGuess, p_film: f.pts, p_year_pts: yp };
+    (async () => {
+      for (let t = 0; t < 3; t++) { const { error } = await sb.rpc('submit_guess', args); if (!error) break; await sleep(800); }
+      const { data } = await sb.from('matches').select('*').eq('id', g.matchId).maybeSingle();
+      if (data) onMatch(data);
+      await refreshGuesses(); paintOpps(); maybeReveal();
+    })();
     resultsEl.innerHTML = ''; search.blur();
     $('waitBox').hidden = false; $('waitText').textContent = timeout ? "Time's up! Waiting for the others…" : 'Locked in. Waiting for the others…';
     return;
   }
   $('rvRound').textContent = (timeout ? "Time's up · " : '') + 'Round ' + (g.i + 1);
-  $('rvTitle').textContent = r.title; $('rvYear').textContent = r.year;
+  $('rvTitle').textContent = r.title; $('rvYear').textContent = r.year; $('rvImg').src = r.thumb || r.image;
   $('rvFilm').textContent = pick ? pick.title : 'No guess';
   $('rvFilmPts').textContent = '+' + fmt(f.pts); $('rvFilmPts').className = f.k === 'exact' ? 'good' : f.pts ? 'mid' : 'bad';
   $('rvNote').hidden = !f.note; $('rvNote').textContent = f.note || '';
@@ -803,13 +845,13 @@ async function maybeReveal(force = false) {
   await refreshGuesses(); await refreshPlayers();
   await showRoundReveal();
   g.revealing = false;
-  sb.rpc('next_round', { p_match: g.matchId, p_round: g.i + 1 });
+  await sb.rpc('next_round', { p_match: g.matchId, p_round: g.i + 1 });
+  { const { data } = await sb.from('matches').select('*').eq('id', g.matchId).maybeSingle(); if (data) onMatch(data); }
   if (g.pendingRound) { const r = g.pendingRound; g.pendingRound = null; g.i = r - 1; roundGuesses = []; loadRound(); }
 }
 
 // players laid out around the screen: 2 = left/right, 3 = triangle, 4 = corners, 5-6 = around
 const SPOTS = { 1: [[50, 50]], 2: [[25, 50], [75, 50]], 3: [[25, 22], [75, 22], [50, 78]], 4: [[25, 22], [75, 22], [25, 78], [75, 78]], 5: [[25, 18], [75, 18], [50, 50], [25, 82], [75, 82]], 6: [[25, 15], [75, 15], [25, 50], [75, 50], [25, 85], [75, 85]] };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function countUp(el, to, ms = 900, plus = true) {
   const t0 = performance.now();
   const step = (t) => { const k = Math.min(1, (t - t0) / ms), v = Math.round(to * (1 - Math.pow(1 - k, 3))); el.textContent = (plus ? '+' : '') + fmt(v); if (k < 1) requestAnimationFrame(step); };
@@ -870,7 +912,7 @@ async function finalScreen() {
   $('resRecap').innerHTML = recapHtml(g.log).replace(/^<ul class="recap">|<\/ul>$/g, '');
   $('againBtn').textContent = g.mode === 'ranked' ? 'Find new match' : 'Rematch';
   show('results-screen');
-  if (me) sb.rpc('save_game', { p_mode: g.mode, p_difficulty: g.diff, p_score: g.score, p_rounds: g.log, p_match: g.matchId });
+  if (me) fire(sb.rpc('save_game', { p_mode: g.mode, p_difficulty: g.diff, p_score: g.score, p_rounds: g.log, p_match: g.matchId }));
   if (g.mode === 'ranked') setTimeout(async () => { await refreshPlayers(); if ($('results-screen').classList.contains('active') && g?.final) { const mine = players.find((p) => p.user_id === me?.id); if (mine?.elo_change != null) finalScreenElo(); } loadProfile(); }, 1500);
   // follow a rematch started by someone else
   if (g.mode === 'friends') {
