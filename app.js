@@ -147,7 +147,7 @@ $('avatarFile').onchange = async (e) => {
     cv.getContext('2d').drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 256, 256);
     const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.85));
     const path = me.id + '/' + Date.now() + '.jpg';
-    const up = await sb.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', upsert: true });
+    const up = await sb.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
     if (up.error) throw up.error;
     const url = sb.storage.from('avatars').getPublicUrl(path).data.publicUrl;
     const r = await sb.rpc('set_avatar', { p_url: url }); if (r.error) throw r.error;
