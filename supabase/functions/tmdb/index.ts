@@ -26,6 +26,28 @@ async function tmdb(path: string, params: Record<string, string | number> = {}) 
   return r.json();
 }
 
+// French (or any other) title -> TMDB id through Wikidata, since TMDB search only matches original/English titles
+let wdErr = '';
+const STOP = new Set(['le', 'la', 'les', 'l', 'un', 'une', 'des', 'de', 'du', 'd', 'et', 'the', 'a', 'an', 'of', 'and', 'à', 'au', 'aux', 'en']);
+async function wikidataIds(q: string): Promise<number[]> {
+  try {
+    const H = { 'User-Agent': 'Cinegzer/1.0 (film guessing game)' };
+    const W = 'https://www.wikidata.org/w/api.php?format=json&';
+    // 1) exact/prefix match on French titles  2) fuzzy full-text match on films that have a TMDB id
+    const words = q.toLowerCase().split(/[\s'’:,.!?-]+/).filter((w) => w.length > 1 && !STOP.has(w));
+    const fuzzy = words.length ? words.map((w) => w + '~').join(' ') + ' haswbstatement:P4947' : '';
+    const [a, b] = await Promise.all([
+      fetch(`${W}action=wbsearchentities&type=item&limit=7&language=fr&uselang=fr&search=${encodeURIComponent(q)}`, { headers: H }).then((r) => r.json()).catch(() => ({})),
+      fuzzy ? fetch(`${W}action=query&list=search&srlimit=6&srnamespace=0&srsearch=${encodeURIComponent(fuzzy)}`, { headers: H }).then((r) => r.json()).catch(() => ({})) : Promise.resolve({}),
+    ]);
+    const ids = [...new Set([...(a.search ?? []).map((x: any) => x.id), ...(b.query?.search ?? []).map((x: any) => x.title)])].slice(0, 10);
+    wdErr = 'ids:' + ids.join(',');
+    if (!ids.length) return [];
+    const e = await fetch(`${W}action=wbgetentities&props=claims&ids=${ids.join('|')}`, { headers: H }).then((r) => r.json());
+    return ids.map((id: any) => e.entities?.[id]?.claims?.P4947?.[0]?.mainsnak?.datavalue?.value).filter(Boolean).map((v: string) => parseInt(v)).filter((n: number) => n > 0);
+  } catch (e) { wdErr = String(e); return []; }
+}
+
 const rnd = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
 const year = (d?: string) => (d ? parseInt(d.slice(0, 4)) : null);
 
@@ -101,9 +123,10 @@ Deno.serve(async (req) => {
       // search English and French titles at once ("Le Monde de Ralph" finds Wreck-It Ralph)
       const q = (u.searchParams.get('q') ?? '').trim().slice(0, 80);
       if (q.length < 2) return json({ results: [] });
-      const [en, fr] = await Promise.all([
+      const [en, fr, wd] = await Promise.all([
         tmdb('/search/movie', { query: q, include_adult: 'false', language: 'en-US' }),
         tmdb('/search/movie', { query: q, include_adult: 'false', language: 'fr-FR' }),
+        q.length >= 4 ? wikidataIds(q) : Promise.resolve([] as number[]),
       ]);
       const byId = new Map<number, any>();
       for (const f of en.results ?? []) byId.set(f.id, { ...f, en_title: f.title });
@@ -112,17 +135,28 @@ Deno.serve(async (req) => {
         if (cur) cur.fr_title = f.title;
         else byId.set(f.id, { ...f, en_title: f.original_language === 'en' ? f.original_title : f.title, fr_title: f.title });
       }
-      // titles of English-only hits in French, when TMDB has them in the French list
+      // films found through their French title on Wikidata
+      const extra = wd.filter((id) => !byId.has(id)).slice(0, 5);
+      const [enX, frX] = await Promise.all([
+        Promise.all(extra.map((id) => tmdb(`/movie/${id}`, { language: 'en-US' }).catch(() => null))),
+        Promise.all(extra.map((id) => tmdb(`/movie/${id}`, { language: 'fr-FR' }).catch(() => null))),
+      ]);
+      enX.forEach((f: any, i: number) => {
+        if (!f) return;
+        byId.set(f.id, { ...f, genre_ids: (f.genres ?? []).map((g: any) => g.id), en_title: f.title, fr_title: frX[i]?.title, boost: 1 });
+      });
+      for (const id of wd) { const f = byId.get(id); if (f) f.boost = 1; }
       const all = [...byId.values()];
       const results = all
         .filter((f: any) => f.release_date)
         .filter((f: any) => (f.vote_count ?? 0) >= 25 || all.filter((x: any) => (x.vote_count ?? 0) >= 25).length < 3)
-        .sort((x: any, y: any) => (y.vote_count ?? 0) * 0.002 + (y.popularity ?? 0) - ((x.vote_count ?? 0) * 0.002 + (x.popularity ?? 0)))
+        .sort((x: any, y: any) => (y.boost ? 1e4 : 0) + (y.vote_count ?? 0) * 0.002 + (y.popularity ?? 0) - ((x.boost ? 1e4 : 0) + (x.vote_count ?? 0) * 0.002 + (x.popularity ?? 0)))
         .slice(0, 8)
         .map((f: any) => ({
           id: f.id, title: f.en_title, alt: f.fr_title && f.fr_title !== f.en_title ? f.fr_title : null,
           year: year(f.release_date), genres: f.genre_ids ?? [], poster: f.poster_path ? IMG + 'w92' + f.poster_path : null,
         }));
+      if (u.searchParams.get('debug')) return json({ results, wd, wdErr });
       return json({ results }, 200, 3600);
     }
     if (a === 'credits') {
