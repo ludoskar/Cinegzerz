@@ -123,6 +123,7 @@ sb.auth.onAuthStateChange((_ev, session) => {
   me = session?.user ?? null;
   setTimeout(async () => {
     await loadProfile();
+    listenInvites();
     if (document.querySelector('.screen.tab.active')) show(currentTab);
   }, 0);
 });
@@ -206,7 +207,7 @@ function openLobby(m) {
   lobbyMatch = m;
   const host = m.host === me.id;
   $('roomCode').textContent = m.code; $('copyHint').textContent = 'Tap to copy';
-  $('startRoom').hidden = !host; $('waitHost').hidden = host;
+  $('startRoom').hidden = !host; $('waitHost').hidden = host; $('waitHost').textContent = 'Waiting for the host to start…';
   show('lobby');
   refreshLobby();
   chan = sb.channel('lobby-' + m.id)
@@ -245,9 +246,10 @@ async function loadFriends() {
   const outgoing = rows.filter((r) => r.status === 'pending' && r.requester === me.id);
   const friends = rows.filter((r) => r.status === 'accepted').map((r) => P[r.requester === me.id ? r.addressee : r.requester]).filter(Boolean).sort((a, b) => b.elo - a.elo);
   const av = (p) => `<div class="av">${esc((p?.username || '?')[0].toUpperCase())}</div>`;
-  $('requests').innerHTML = incoming.map((r) => { const p = P[r.requester]; return `<li>${av(p)}<div class="nm">${esc(p?.username)}<span>wants to be your friend</span></div><button class="mini" data-acc="${esc(r.requester)}">Accept</button><button class="mini alt" data-dec="${esc(r.requester)}">✕</button></li>`; }).join('')
+  const { data: invs } = await sb.from('invites').select('id, from_user, created_at, profiles!invites_from_user_fkey(username)').eq('to_user', me.id).eq('status', 'pending').gt('created_at', new Date(Date.now() - 15 * 60000).toISOString());
+  $('requests').innerHTML = (invs || []).map((i) => `<li><div class="av">${esc((i.profiles?.username || '?')[0].toUpperCase())}</div><div class="nm">${esc(i.profiles?.username)}<span>challenges you to a game</span></div><button class="mini" data-inv="${esc(i.id)}">Join</button><button class="mini alt" data-invno="${esc(i.id)}">✕</button></li>`).join('') + incoming.map((r) => { const p = P[r.requester]; return `<li>${av(p)}<div class="nm">${esc(p?.username)}<span>wants to be your friend</span></div><button class="mini" data-acc="${esc(r.requester)}">Accept</button><button class="mini alt" data-dec="${esc(r.requester)}">✕</button></li>`; }).join('')
     + outgoing.map((r) => { const p = P[r.addressee]; return `<li>${av(p)}<div class="nm">${esc(p?.username)}<span>Request sent</span></div></li>`; }).join('');
-  $('friendList').innerHTML = friends.length ? friends.map((p) => `<li>${av(p)}<button class="nm" data-view="${esc(p.id)}">${esc(p.username)}<span>ELO ${p.elo} · best ${fmt(p.best_solo)}</span></button></li>`).join('') : '<li><span class="nm"><span>No friends yet. Add one by username.</span></span></li>';
+  $('friendList').innerHTML = friends.length ? friends.map((p) => `<li>${av(p)}<button class="nm" data-view="${esc(p.id)}">${esc(p.username)}<span>ELO ${p.elo} · best ${fmt(p.best_solo)}</span></button><button class="mini" data-chal="${esc(p.id)}" data-name="${esc(p.username)}">Challenge</button></li>`).join('') : '<li><span class="nm"><span>No friends yet. Add one by username.</span></span></li>';
 }
 $('addFriend').onsubmit = async (e) => {
   e.preventDefault();
@@ -263,7 +265,54 @@ $('tab-friends').addEventListener('click', async (e) => {
   if (t.dataset.acc) { await sb.rpc('answer_friend', { p_user: t.dataset.acc, p_accept: true }); loadFriends(); }
   if (t.dataset.dec) { await sb.rpc('answer_friend', { p_user: t.dataset.dec, p_accept: false }); loadFriends(); }
   if (t.dataset.view) viewPlayer(t.dataset.view);
+  if (t.dataset.chal) challenge(t.dataset.chal, t.dataset.name);
+  if (t.dataset.inv) answerInvite(t.dataset.inv, true);
+  if (t.dataset.invno) { await answerInvite(t.dataset.invno, false); loadFriends(); }
 });
+
+// ===== friend challenges =====
+async function challenge(friendId, name) {
+  loading('Setting up a game with ' + name + '…');
+  try {
+    const rounds = await getRounds(roomDiff);
+    const { data: m, error } = await sb.rpc('create_room', { p_rounds: rounds, p_difficulty: roomDiff });
+    if (error) throw error;
+    const r = await sb.rpc('invite_friend', { p_match: m.id, p_to: friendId });
+    if (r.error) throw r.error;
+    openLobby(m);
+    $('waitHost').hidden = false; $('waitHost').textContent = 'Invite sent to ' + name + '. Start when they join.';
+  } catch (e) { toast(e.message); show('tab-friends'); }
+}
+async function answerInvite(id, accept) {
+  $('inviteSheet').hidden = true;
+  const { data: code, error } = await sb.rpc('respond_invite', { p_id: id, p_accept: accept });
+  if (error) { toast(error.message); return loadFriends(); }
+  if (!accept) return;
+  if (g) { toast('Finish your current game first'); return; }
+  const { data: m, error: e2 } = await sb.rpc('join_room', { p_code: code });
+  if (e2) return toast(e2.message);
+  cleanup(); openLobby(m);
+}
+let invChan = null, pendingInvite = null;
+async function listenInvites() {
+  if (invChan) { sb.removeChannel(invChan); invChan = null; }
+  if (!me) return;
+  invChan = sb.channel('inv-' + me.id)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'invites', filter: 'to_user=eq.' + me.id }, async (p) => {
+      const { data: from } = await sb.from('profiles').select('username').eq('id', p.new.from_user).maybeSingle();
+      const name = from?.username || 'A friend';
+      if (g) { toast(name + ' challenged you. Check the Friends tab after this game.', 4000); return; }
+      pendingInvite = p.new.id;
+      $('invAv').textContent = name[0].toUpperCase();
+      $('invTitle').textContent = name + ' challenges you!';
+      $('invText').textContent = 'Play the same 5 stills, at the same time.';
+      $('inviteSheet').hidden = false;
+      if (currentTab === 'tab-friends') loadFriends();
+    })
+    .subscribe();
+}
+$('invYes').onclick = () => pendingInvite && answerInvite(pendingInvite, true);
+$('invNo').onclick = () => pendingInvite && answerInvite(pendingInvite, false);
 
 // ===== account tab + stats =====
 async function renderAccount() {
