@@ -1,0 +1,107 @@
+// Cinegzer image API: proxies TMDB so the key stays secret. No images are stored anywhere:
+// the app loads stills straight from TMDB's image CDN.
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+};
+const IMG = 'https://image.tmdb.org/t/p/';
+
+function json(body: unknown, status = 200, cache = 0) {
+  const h: Record<string, string> = { ...CORS, 'Content-Type': 'application/json' };
+  if (cache) h['Cache-Control'] = `public, max-age=${cache}`;
+  return new Response(JSON.stringify(body), { status, headers: h });
+}
+
+async function tmdb(path: string, params: Record<string, string | number> = {}) {
+  const key = Deno.env.get('TMDB_TOKEN') ?? '';
+  if (!key) throw new Error('TMDB_TOKEN secret is not set');
+  const url = new URL('https://api.themoviedb.org/3' + path);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (key.length > 40) headers.Authorization = `Bearer ${key}`;
+  else url.searchParams.set('api_key', key);
+  const r = await fetch(url, { headers });
+  if (!r.ok) throw new Error(`TMDB ${r.status}`);
+  return r.json();
+}
+
+const rnd = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
+const year = (d?: string) => (d ? parseInt(d.slice(0, 4)) : null);
+
+const PRESETS: Record<string, { params: Record<string, string | number>; pages: [number, number] }> = {
+  easy: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 8000 }, pages: [1, 15] },
+  normal: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 2500 }, pages: [1, 40] },
+  hard: { params: { sort_by: 'vote_count.desc', 'vote_count.gte': 400, 'vote_count.lte': 3000 }, pages: [1, 80] },
+};
+
+// One call: details + clean frames + related films (for partial points)
+async function buildRound(f: any) {
+  const d = await tmdb(`/movie/${f.id}`, { append_to_response: 'images,recommendations,similar', include_image_language: 'null' });
+  let list = (d.images?.backdrops ?? []).filter((b: any) => !b.iso_639_1 && b.width >= 1280);
+  if (list.length < 2) return null;
+  list = list.slice(1, 12);
+  const still = list[rnd(0, list.length - 1)];
+  let collection: number[] = [];
+  if (d.belongs_to_collection?.id) {
+    const c = await tmdb(`/collection/${d.belongs_to_collection.id}`).catch(() => null);
+    collection = (c?.parts ?? []).map((p: any) => p.id).filter((id: number) => id !== f.id);
+  }
+  const related = [...(d.recommendations?.results ?? []), ...(d.similar?.results ?? [])].map((x: any) => x.id).slice(0, 40);
+  return {
+    id: f.id, title: d.title, year: year(d.release_date),
+    image: IMG + 'w1280' + still.file_path,
+    thumb: IMG + 'w300' + still.file_path,
+    ratio: still.aspect_ratio,
+    genres: (d.genres ?? []).map((g: any) => g.id),
+    collection, related,
+    popularity: Math.round(d.popularity ?? 0),
+  };
+}
+
+async function rounds(difficulty: string, n: number) {
+  const p = PRESETS[difficulty] ?? PRESETS.normal;
+  const out: any[] = [];
+  const seen = new Set<number>();
+  let tries = 0;
+  while (out.length < n && tries < n * 3) {
+    tries++;
+    const page = rnd(p.pages[0], p.pages[1]);
+    const res = await tmdb('/discover/movie', { ...p.params, page, include_adult: 'false', include_video: 'false', 'with_runtime.gte': 60 });
+    const films = (res.results ?? []).filter((f: any) => !seen.has(f.id) && f.release_date).sort(() => Math.random() - 0.5);
+    for (const f of films.slice(0, 3)) {
+      seen.add(f.id);
+      const r = await buildRound(f).catch(() => null);
+      if (r) { out.push(r); break; }
+    }
+  }
+  return out;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  const u = new URL(req.url);
+  const a = u.searchParams.get('a');
+  try {
+    if (a === 'search') {
+      const q = (u.searchParams.get('q') ?? '').trim().slice(0, 80);
+      if (q.length < 2) return json({ results: [] });
+      const res = await tmdb('/search/movie', { query: q, include_adult: 'false' });
+      const results = (res.results ?? [])
+        .filter((f: any) => f.release_date)
+        .sort((x: any, y: any) => (y.popularity ?? 0) - (x.popularity ?? 0))
+        .slice(0, 8)
+        .map((f: any) => ({ id: f.id, title: f.title, year: year(f.release_date), genres: f.genre_ids ?? [], poster: f.poster_path ? IMG + 'w92' + f.poster_path : null }));
+      return json({ results }, 200, 3600);
+    }
+    if (a === 'rounds') {
+      const d = u.searchParams.get('d') ?? 'normal';
+      const n = Math.min(10, Math.max(1, parseInt(u.searchParams.get('n') ?? '5')));
+      const out = await rounds(d, n);
+      return json({ rounds: out });
+    }
+    return json({ ok: true, hint: 'use ?a=rounds&d=normal|hard|easy or ?a=search&q=' });
+  } catch (e) {
+    return json({ error: String((e as Error).message ?? e) }, 500);
+  }
+});

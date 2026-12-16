@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <title>Cinegzer</title>
 <meta name="description" content="Guess the movie and the year from a single frame. Solo, hard mode, ranked 1v1 and rooms with friends.">
 <meta name="theme-color" content="#140b26">
@@ -18,43 +18,111 @@
 </head>
 <body>
 
-<!-- HOME -->
-<section id="home" class="screen active">
+<!-- ===== TAB: PLAY ===== -->
+<section id="tab-play" class="screen tab active">
   <header class="top">
-    <div class="logo"><span class="logo-mark"></span>Cinegzer</div>
+    <div class="logo"><img src="icon.png" alt="">Cinegzer</div>
     <button id="userChip" class="chip">Sign in</button>
   </header>
-
   <div class="hero">
     <h1>One frame.<br>Name the film.<br>Nail the year.</h1>
-    <p class="sub">5 stills per game · up to 5,000 points</p>
+    <p class="sub">5 stills per game · up to 10,000 points</p>
   </div>
-
   <div class="modes">
     <button class="mode big" data-go="solo">
       <span class="m-title">Solo</span>
-      <span class="m-desc">Practice at your own pace</span>
+      <span class="m-desc">Easy, normal or hard · no timer</span>
       <span class="m-tag">Classic</span>
     </button>
     <button class="mode hard" data-go="hard">
       <span class="m-title">Hard mode</span>
-      <span class="m-desc">Lesser-known films, deep cuts</span>
+      <span class="m-desc">Deep cuts and older films</span>
     </button>
     <button class="mode ranked" data-go="ranked">
       <span class="m-title">Ranked</span>
-      <span class="m-desc">1v1 vs a random player · ELO</span>
+      <span class="m-desc">1v1 · win ELO</span>
     </button>
     <button class="mode friends" data-go="friends">
-      <span class="m-title">Friends</span>
-      <span class="m-desc">Private room with a code</span>
+      <span class="m-title">Play with friends</span>
+      <span class="m-desc">Private room with a 5-letter code</span>
     </button>
   </div>
-
-  <button class="link-btn" id="lbBtn">Leaderboard</button>
+  <div class="rules">
+    <div><b>1,200</b><span>right film</span></div>
+    <div><b>800</b><span>exact year</span></div>
+    <div><b>+</b><span>partial points for a close film</span></div>
+  </div>
   <p class="credit">Film data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
 </section>
 
-<!-- SOLO SETUP -->
+<!-- ===== TAB: RANKED ===== -->
+<section id="tab-ranked" class="screen tab">
+  <header class="top"><div class="t-big">Ranked</div></header>
+  <div class="elo-card">
+    <div><span class="muted small">Your rating</span><b id="myElo">—</b><span class="muted small" id="myRecord">Sign in to play ranked</span></div>
+    <button class="cta" id="findMatch">Find a match</button>
+  </div>
+  <div class="seg" id="lbTabs"><button data-k="elo" class="on">Ranked</button><button data-k="best_solo">Solo best</button><button data-k="best_hard">Hard best</button></div>
+  <ol class="lb" id="lbList"></ol>
+</section>
+
+<!-- ===== TAB: FRIENDS ===== -->
+<section id="tab-friends" class="screen tab">
+  <header class="top"><div class="t-big">Friends</div></header>
+  <div class="card">
+    <h3>Private room</h3>
+    <div class="seg" id="roomDiff"><button data-d="easy">Easy</button><button data-d="normal" class="on">Normal</button><button data-d="hard">Hard</button></div>
+    <button class="cta" id="createRoom">Create room</button>
+    <form id="joinForm" class="join">
+      <input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters">
+      <button class="cta small">Join</button>
+    </form>
+  </div>
+  <div class="card">
+    <h3>Your friends</h3>
+    <form id="addFriend" class="join">
+      <input id="friendName" placeholder="Add by username" autocomplete="off" maxlength="20">
+      <button class="cta small">Add</button>
+    </form>
+    <ul class="flist" id="requests"></ul>
+    <ul class="flist" id="friendList"></ul>
+  </div>
+</section>
+
+<!-- ===== TAB: ACCOUNT ===== -->
+<section id="tab-account" class="screen tab">
+  <header class="top"><div class="t-big">Account</div><button class="chip" id="accMenu" hidden>Edit</button></header>
+
+  <!-- guest -->
+  <form class="card" id="authForm">
+    <h3 id="authTitle">Create your account</h3>
+    <p class="muted small">Solo works without an account. You need one for ranked, friends, stats and history.</p>
+    <input id="aUser" placeholder="Username" autocomplete="username" maxlength="20">
+    <input id="aEmail" type="email" placeholder="Email" autocomplete="email" required>
+    <input id="aPass" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" minlength="6" required>
+    <p class="err" id="authErr"></p>
+    <button class="cta" id="authGo">Sign up</button>
+    <button type="button" class="link-btn" id="authSwitch">I already have an account</button>
+  </form>
+
+  <!-- signed in -->
+  <div id="accBody" hidden>
+    <div class="me-head">
+      <div class="avatar" id="meAvatar">C</div>
+      <div><h2 id="meName">player</h2><span class="muted small" id="meSince"></span></div>
+    </div>
+    <div id="statsBox"></div>
+  </div>
+</section>
+
+<nav class="tabbar" id="tabbar">
+  <button data-tab="tab-play" class="on"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>Play</button>
+  <button data-tab="tab-ranked"><svg viewBox="0 0 24 24"><path d="M7 4h10v3a5 5 0 0 1-10 0zM5 5H3v2a4 4 0 0 0 4 4M19 5h2v2a4 4 0 0 1-4 4M12 12v4M8 20h8M9.5 16h5v4h-5z" fill="none" stroke-width="2" stroke-linejoin="round"/></svg>Ranked</button>
+  <button data-tab="tab-friends"><svg viewBox="0 0 24 24"><g fill="none" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.2a5 5 0 0 1 6 4.8"/></g></svg>Friends</button>
+  <button data-tab="tab-account"><svg viewBox="0 0 24 24"><g fill="none" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></g></svg>Account</button>
+</nav>
+
+<!-- ===== SUB SCREENS ===== -->
 <section id="soloSetup" class="screen">
   <header class="top"><button class="back" data-back>‹</button><div class="t">Solo</div><span></span></header>
   <div class="pane">
@@ -68,24 +136,6 @@
   </div>
 </section>
 
-<!-- FRIENDS -->
-<section id="friends" class="screen">
-  <header class="top"><button class="back" data-back>‹</button><div class="t">Play with friends</div><span></span></header>
-  <div class="pane">
-    <h2>Create a room</h2>
-    <div class="seg" id="roomDiff">
-      <button data-d="easy">Easy</button><button data-d="normal" class="on">Normal</button><button data-d="hard">Hard</button>
-    </div>
-    <button class="cta" id="createRoom">Create room</button>
-    <div class="or">or join one</div>
-    <form id="joinForm" class="join">
-      <input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters">
-      <button class="cta small">Join</button>
-    </form>
-  </div>
-</section>
-
-<!-- LOBBY -->
 <section id="lobby" class="screen">
   <header class="top"><button class="back" id="leaveLobby">‹</button><div class="t">Room</div><span></span></header>
   <div class="pane center">
@@ -98,7 +148,6 @@
   </div>
 </section>
 
-<!-- SEARCHING (ranked) -->
 <section id="searching" class="screen">
   <div class="pane center full">
     <div class="radar"><span></span><span></span><span></span></div>
@@ -108,7 +157,6 @@
   </div>
 </section>
 
-<!-- LOADING -->
 <section id="loading" class="screen">
   <div class="pane center full">
     <div class="spinner"></div>
@@ -116,27 +164,21 @@
   </div>
 </section>
 
-<!-- GAME -->
 <section id="game" class="screen">
   <div class="still-wrap" id="stillWrap">
-    <img id="still" alt="Movie still to guess">
-    <div class="shade"></div>
+    <img id="still" alt="Movie still to guess" draggable="false">
   </div>
-
+  <div class="zoom-hint" id="zoomHint">Pinch or double-tap to zoom</div>
   <div class="hud">
-    <div class="hud-l"><button class="pill-s quit" id="quitBtn" aria-label="Quit game">×</button><div class="pill-s" id="roundLbl">1 / 5</div></div>
-    <div class="pill-s" id="timer" hidden>40</div>
+    <div class="hud-l"><button class="pill-s quit" id="quitBtn" aria-label="Leave game">×</button><div class="pill-s" id="roundLbl">1 / 5</div></div>
+    <div class="pill-s" id="timer" hidden>45</div>
     <div class="pill-s" id="scoreLbl">0</div>
   </div>
   <div class="opps" id="opps"></div>
-
-  <!-- right-edge year wheel -->
   <div class="year-rail">
     <div class="year-read" id="yearRead">2000</div>
     <div class="year-wheel" id="yearWheel"></div>
   </div>
-
-  <!-- bottom island -->
   <div class="island-wrap">
     <ul class="results" id="results"></ul>
     <div class="island" id="island">
@@ -147,26 +189,10 @@
   </div>
 </section>
 
-<!-- REVEAL -->
-<div class="sheet" id="reveal" hidden>
-  <div class="sheet-card">
-    <p class="muted small" id="rvRound">Round 1</p>
-    <h2 id="rvTitle">Title</h2>
-    <p class="rv-year" id="rvYear">1999</p>
-    <div class="rv-rows">
-      <div class="rv-row"><span>Film</span><b id="rvFilm">—</b><em id="rvFilmPts">0</em></div>
-      <div class="rv-row"><span>Year</span><b id="rvYourYear">—</b><em id="rvYearPts">0</em></div>
-    </div>
-    <div class="rv-total"><span>Round</span><b id="rvPts">0</b></div>
-    <button class="cta" id="nextBtn">Next</button>
-  </div>
-</div>
-
-<!-- RESULTS -->
 <section id="results-screen" class="screen">
   <header class="top"><span></span><div class="t" id="resTitle">Game over</div><span></span></header>
   <div class="pane">
-    <div class="total"><b id="resTotal">0</b><span>/ 5000</span></div>
+    <div class="total"><b id="resTotal">0</b><span>/ 10,000</span></div>
     <p class="muted center" id="resMsg"></p>
     <ul class="board" id="resBoard"></ul>
     <ul class="recap" id="resRecap"></ul>
@@ -175,39 +201,42 @@
   </div>
 </section>
 
-<!-- LEADERBOARD -->
-<section id="leaderboard" class="screen">
-  <header class="top"><button class="back" data-back>‹</button><div class="t">Leaderboard</div><span></span></header>
-  <div class="pane">
-    <div class="seg" id="lbTabs"><button data-k="elo" class="on">Ranked</button><button data-k="best_solo">Solo best</button><button data-k="best_hard">Hard best</button></div>
-    <ol class="lb" id="lbList"></ol>
+<!-- ===== SHEETS ===== -->
+<div class="sheet" id="reveal" hidden>
+  <div class="sheet-card">
+    <p class="muted small" id="rvRound">Round 1</p>
+    <h2 id="rvTitle">Title</h2>
+    <p class="rv-year" id="rvYear">1999</p>
+    <div class="rv-rows">
+      <div class="rv-row"><span>Film</span><b id="rvFilm">—</b><em id="rvFilmPts">0</em></div>
+      <div class="rv-note" id="rvNote" hidden></div>
+      <div class="rv-row"><span>Year</span><b id="rvYourYear">—</b><em id="rvYearPts">0</em></div>
+    </div>
+    <div class="rv-total"><span>Round</span><b id="rvPts">0</b></div>
+    <button class="cta" id="nextBtn">Next</button>
   </div>
-</section>
-
-<!-- AUTH -->
-<div class="sheet" id="auth" hidden>
-  <form class="sheet-card" id="authForm">
-    <button type="button" class="x" data-close>×</button>
-    <h2 id="authTitle">Create account</h2>
-    <input id="aUser" placeholder="Username" autocomplete="username" maxlength="20">
-    <input id="aEmail" type="email" placeholder="Email" autocomplete="email" required>
-    <input id="aPass" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" minlength="6" required>
-    <p class="err" id="authErr"></p>
-    <button class="cta" id="authGo">Sign up</button>
-    <button type="button" class="link-btn" id="authSwitch">I already have an account</button>
-  </form>
 </div>
 
-<!-- PROFILE -->
-<div class="sheet" id="profile" hidden>
+<div class="sheet" id="confirmQuit" hidden>
+  <div class="sheet-card">
+    <h2>Leave this ranked match?</h2>
+    <p class="muted">Leaving counts as a forfeit: your score drops to 0 and you lose ELO.</p>
+    <button class="cta danger" id="quitYes">Leave and forfeit</button>
+    <button class="ghost" data-close>Keep playing</button>
+  </div>
+</div>
+
+<div class="sheet" id="viewer" hidden>
+  <div class="sheet-card tall">
+    <button type="button" class="x" data-close>×</button>
+    <div id="viewerBody"></div>
+  </div>
+</div>
+
+<div class="sheet" id="editSheet" hidden>
   <div class="sheet-card">
     <button type="button" class="x" data-close>×</button>
-    <h2 id="pName">player</h2>
-    <div class="stats">
-      <div><b id="pElo">1000</b><span>ELO</span></div>
-      <div><b id="pGames">0</b><span>Ranked</span></div>
-      <div><b id="pBest">0</b><span>Solo best</span></div>
-    </div>
+    <h2>Account</h2>
     <form id="renameForm" class="join"><input id="newName" placeholder="New username" maxlength="20"><button class="cta small">Save</button></form>
     <button class="ghost" id="signOut">Sign out</button>
   </div>
