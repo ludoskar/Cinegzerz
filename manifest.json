@@ -1,0 +1,12 @@
+{
+  "name": "Cinegzer",
+  "short_name": "Cinegzer",
+  "description": "Guess the movie and the year from a single frame.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#140b26",
+  "theme_color": "#140b26",
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+}

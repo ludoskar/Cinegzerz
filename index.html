@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<title>Cinegzer</title>
+<meta name="description" content="Guess the movie and the year from a single frame. Solo, hard mode, ranked 1v1 and rooms with friends.">
+<meta name="theme-color" content="#140b26">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- HOME -->
+<section id="home" class="screen active">
+  <header class="top">
+    <div class="logo"><span class="logo-mark"></span>Cinegzer</div>
+    <button id="userChip" class="chip">Sign in</button>
+  </header>
+
+  <div class="hero">
+    <h1>One frame.<br>Name the film.<br>Nail the year.</h1>
+    <p class="sub">5 stills per game · up to 5,000 points</p>
+  </div>
+
+  <div class="modes">
+    <button class="mode big" data-go="solo">
+      <span class="m-title">Solo</span>
+      <span class="m-desc">Practice at your own pace</span>
+      <span class="m-tag">Classic</span>
+    </button>
+    <button class="mode hard" data-go="hard">
+      <span class="m-title">Hard mode</span>
+      <span class="m-desc">Lesser-known films, deep cuts</span>
+    </button>
+    <button class="mode ranked" data-go="ranked">
+      <span class="m-title">Ranked</span>
+      <span class="m-desc">1v1 vs a random player · ELO</span>
+    </button>
+    <button class="mode friends" data-go="friends">
+      <span class="m-title">Friends</span>
+      <span class="m-desc">Private room with a code</span>
+    </button>
+  </div>
+
+  <button class="link-btn" id="lbBtn">Leaderboard</button>
+  <p class="credit">Film data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+</section>
+
+<!-- SOLO SETUP -->
+<section id="soloSetup" class="screen">
+  <header class="top"><button class="back" data-back>‹</button><div class="t">Solo</div><span></span></header>
+  <div class="pane">
+    <h2>Pick a difficulty</h2>
+    <div class="diffs" id="diffs">
+      <button data-d="easy"><b>Easy</b><span>Blockbusters everyone has seen</span></button>
+      <button data-d="normal" class="on"><b>Normal</b><span>Popular films from every era</span></button>
+      <button data-d="hard"><b>Hard</b><span>Less famous, older, trickier</span></button>
+    </div>
+    <button class="cta" id="soloStart">Start game</button>
+  </div>
+</section>
+
+<!-- FRIENDS -->
+<section id="friends" class="screen">
+  <header class="top"><button class="back" data-back>‹</button><div class="t">Play with friends</div><span></span></header>
+  <div class="pane">
+    <h2>Create a room</h2>
+    <div class="seg" id="roomDiff">
+      <button data-d="easy">Easy</button><button data-d="normal" class="on">Normal</button><button data-d="hard">Hard</button>
+    </div>
+    <button class="cta" id="createRoom">Create room</button>
+    <div class="or">or join one</div>
+    <form id="joinForm" class="join">
+      <input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters">
+      <button class="cta small">Join</button>
+    </form>
+  </div>
+</section>
+
+<!-- LOBBY -->
+<section id="lobby" class="screen">
+  <header class="top"><button class="back" id="leaveLobby">‹</button><div class="t">Room</div><span></span></header>
+  <div class="pane center">
+    <p class="muted">Share this code</p>
+    <button class="code" id="roomCode">-----</button>
+    <p class="muted small" id="copyHint">Tap to copy</p>
+    <ul class="players" id="lobbyPlayers"></ul>
+    <button class="cta" id="startRoom">Start game</button>
+    <p class="muted" id="waitHost">Waiting for the host to start…</p>
+  </div>
+</section>
+
+<!-- SEARCHING (ranked) -->
+<section id="searching" class="screen">
+  <div class="pane center full">
+    <div class="radar"><span></span><span></span><span></span></div>
+    <h2>Finding an opponent</h2>
+    <p class="muted" id="searchInfo">Your ELO: 1000</p>
+    <button class="ghost" id="cancelSearch">Cancel</button>
+  </div>
+</section>
+
+<!-- LOADING -->
+<section id="loading" class="screen">
+  <div class="pane center full">
+    <div class="spinner"></div>
+    <p class="muted" id="loadingText">Picking films…</p>
+  </div>
+</section>
+
+<!-- GAME -->
+<section id="game" class="screen">
+  <div class="still-wrap" id="stillWrap">
+    <img id="still" alt="Movie still to guess">
+    <div class="shade"></div>
+  </div>
+
+  <div class="hud">
+    <div class="hud-l"><button class="pill-s quit" id="quitBtn" aria-label="Quit game">×</button><div class="pill-s" id="roundLbl">1 / 5</div></div>
+    <div class="pill-s" id="timer" hidden>40</div>
+    <div class="pill-s" id="scoreLbl">0</div>
+  </div>
+  <div class="opps" id="opps"></div>
+
+  <!-- right-edge year wheel -->
+  <div class="year-rail">
+    <div class="year-read" id="yearRead">2000</div>
+    <div class="year-wheel" id="yearWheel"></div>
+  </div>
+
+  <!-- bottom island -->
+  <div class="island-wrap">
+    <ul class="results" id="results"></ul>
+    <div class="island" id="island">
+      <input id="search" placeholder="Which movie is it?" autocomplete="off" enterkeyhint="search" spellcheck="false">
+      <button class="pick-clear" id="clearPick" hidden>×</button>
+      <button class="go" id="guessBtn" aria-label="Lock in guess">→</button>
+    </div>
+  </div>
+</section>
+
+<!-- REVEAL -->
+<div class="sheet" id="reveal" hidden>
+  <div class="sheet-card">
+    <p class="muted small" id="rvRound">Round 1</p>
+    <h2 id="rvTitle">Title</h2>
+    <p class="rv-year" id="rvYear">1999</p>
+    <div class="rv-rows">
+      <div class="rv-row"><span>Film</span><b id="rvFilm">—</b><em id="rvFilmPts">0</em></div>
+      <div class="rv-row"><span>Year</span><b id="rvYourYear">—</b><em id="rvYearPts">0</em></div>
+    </div>
+    <div class="rv-total"><span>Round</span><b id="rvPts">0</b></div>
+    <button class="cta" id="nextBtn">Next</button>
+  </div>
+</div>
+
+<!-- RESULTS -->
+<section id="results-screen" class="screen">
+  <header class="top"><span></span><div class="t" id="resTitle">Game over</div><span></span></header>
+  <div class="pane">
+    <div class="total"><b id="resTotal">0</b><span>/ 5000</span></div>
+    <p class="muted center" id="resMsg"></p>
+    <ul class="board" id="resBoard"></ul>
+    <ul class="recap" id="resRecap"></ul>
+    <button class="cta" id="againBtn">Play again</button>
+    <button class="ghost" id="homeBtn">Home</button>
+  </div>
+</section>
+
+<!-- LEADERBOARD -->
+<section id="leaderboard" class="screen">
+  <header class="top"><button class="back" data-back>‹</button><div class="t">Leaderboard</div><span></span></header>
+  <div class="pane">
+    <div class="seg" id="lbTabs"><button data-k="elo" class="on">Ranked</button><button data-k="best_solo">Solo best</button><button data-k="best_hard">Hard best</button></div>
+    <ol class="lb" id="lbList"></ol>
+  </div>
+</section>
+
+<!-- AUTH -->
+<div class="sheet" id="auth" hidden>
+  <form class="sheet-card" id="authForm">
+    <button type="button" class="x" data-close>×</button>
+    <h2 id="authTitle">Create account</h2>
+    <input id="aUser" placeholder="Username" autocomplete="username" maxlength="20">
+    <input id="aEmail" type="email" placeholder="Email" autocomplete="email" required>
+    <input id="aPass" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" minlength="6" required>
+    <p class="err" id="authErr"></p>
+    <button class="cta" id="authGo">Sign up</button>
+    <button type="button" class="link-btn" id="authSwitch">I already have an account</button>
+  </form>
+</div>
+
+<!-- PROFILE -->
+<div class="sheet" id="profile" hidden>
+  <div class="sheet-card">
+    <button type="button" class="x" data-close>×</button>
+    <h2 id="pName">player</h2>
+    <div class="stats">
+      <div><b id="pElo">1000</b><span>ELO</span></div>
+      <div><b id="pGames">0</b><span>Ranked</span></div>
+      <div><b id="pBest">0</b><span>Solo best</span></div>
+    </div>
+    <form id="renameForm" class="join"><input id="newName" placeholder="New username" maxlength="20"><button class="cta small">Save</button></form>
+    <button class="ghost" id="signOut">Sign out</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
