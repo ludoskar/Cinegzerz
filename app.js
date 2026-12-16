@@ -15,6 +15,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
 
 let me = null, prof = null, g = null, chan = null;
+function segPick(wrap, cb) {
+  wrap.querySelectorAll('button').forEach((b) => b.onclick = () => {
+    wrap.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); cb(b.dataset.d || b.dataset.k);
+  });
+}
 let currentTab = 'tab-play', prev = 'tab-play';
 
 // ===== navigation =====
@@ -94,18 +99,32 @@ function renderChip() {
   else c.textContent = 'Sign in';
 }
 $('userChip').onclick = () => show('tab-account');
-$('accMenu').onclick = () => { $('newName').value = ''; $('editSheet').hidden = false; };
+$('accMenu').onclick = () => { $('newName').value = ''; paintTheme(); $('editSheet').hidden = false; };
+// theme: dark (default), light, or follow the phone
+function applyTheme(t) {
+  const mode = t === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : t;
+  document.documentElement.dataset.theme = mode;
+  document.querySelector('meta[name=theme-color]').content = mode === 'light' ? '#f5f0ff' : '#140b26';
+}
+function getTheme() { try { return localStorage.getItem('cz-theme') || 'dark'; } catch { return 'dark'; } }
+function paintTheme() { const t = getTheme(); $('themeSeg').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === t)); }
+segPick($('themeSeg'), (t) => { try { localStorage.setItem('cz-theme', t); } catch {} applyTheme(t); });
+applyTheme(getTheme());
+matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { if (getTheme() === 'auto') applyTheme('auto'); });
 $('renameForm').onsubmit = async (e) => {
   e.preventDefault();
   const { error } = await sb.rpc('set_username', { p_name: $('newName').value.trim() });
   if (error) return toast(error.message.includes('unique') ? 'Username taken' : error.message);
   await loadProfile(); $('editSheet').hidden = true; renderAccount(); toast('Saved');
 };
-$('signOut').onclick = async () => { await sb.auth.signOut(); $('editSheet').hidden = true; };
-sb.auth.onAuthStateChange(async (_ev, session) => {
+$('signOut').onclick = async () => { await sb.auth.signOut(); me = null; prof = null; renderChip(); $('editSheet').hidden = true; show('tab-account'); };
+// never await Supabase calls inside this callback (it locks the auth client): defer them
+sb.auth.onAuthStateChange((_ev, session) => {
   me = session?.user ?? null;
-  await loadProfile();
-  if (currentTab !== 'tab-play' && document.querySelector('.screen.tab.active')) show(currentTab);
+  setTimeout(async () => {
+    await loadProfile();
+    if (document.querySelector('.screen.tab.active')) show(currentTab);
+  }, 0);
 });
 
 // ===== play tab =====
@@ -117,11 +136,6 @@ document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => {
   if (m === 'ranked') return needAuth() && startRanked();
   if (m === 'friends') return needAuth() && show('tab-friends');
 });
-function segPick(wrap, cb) {
-  wrap.querySelectorAll('button').forEach((b) => b.onclick = () => {
-    wrap.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); cb(b.dataset.d || b.dataset.k);
-  });
-}
 segPick($('diffs'), (d) => soloDiff = d);
 segPick($('roomDiff'), (d) => roomDiff = d);
 $('soloStart').onclick = () => startSolo(soloDiff);
@@ -255,8 +269,8 @@ $('tab-friends').addEventListener('click', async (e) => {
 async function renderAccount() {
   $('authForm').hidden = !!me; $('accBody').hidden = !me; $('accMenu').hidden = !me;
   if (!me) return setAuthMode(signUpMode);
-  if (!prof) await loadProfile();
-  if (!prof) return;
+  if (!prof) { $('meName').textContent = 'Loading…'; $('statsBox').innerHTML = ''; await loadProfile(); }
+  if (!prof) { $('meName').textContent = 'Could not load your profile'; $('statsBox').innerHTML = '<p class="empty">Check your connection and reopen this tab.</p>'; return; }
   $('meAvatar').textContent = prof.username[0].toUpperCase();
   $('meName').textContent = prof.username;
   $('meSince').textContent = 'Playing since ' + new Date(prof.created_at).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });

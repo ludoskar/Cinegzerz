@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+<script>try{var t=localStorage.getItem("cz-theme")||"dark";document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme="dark"}</script>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
@@ -91,7 +92,7 @@
 
 <!-- ===== TAB: ACCOUNT ===== -->
 <section id="tab-account" class="screen tab">
-  <header class="top"><div class="t-big">Account</div><button class="chip" id="accMenu" hidden>Edit</button></header>
+  <header class="top"><div class="t-big">Account</div><button class="chip dots" id="accMenu" hidden aria-label="Account menu">•••</button></header>
 
   <!-- guest -->
   <form class="card" id="authForm">
@@ -108,8 +109,8 @@
   <!-- signed in -->
   <div id="accBody" hidden>
     <div class="me-head">
-      <div class="avatar" id="meAvatar">C</div>
-      <div><h2 id="meName">player</h2><span class="muted small" id="meSince"></span></div>
+      <div class="avatar" id="meAvatar"></div>
+      <div><h2 id="meName">Loading…</h2><span class="muted small" id="meSince"></span></div>
     </div>
     <div id="statsBox"></div>
   </div>
@@ -236,9 +237,12 @@
 <div class="sheet" id="editSheet" hidden>
   <div class="sheet-card">
     <button type="button" class="x" data-close>×</button>
-    <h2>Account</h2>
+    <h2>Settings</h2>
+    <p class="muted small">Appearance</p>
+    <div class="seg" id="themeSeg"><button data-k="dark">Dark</button><button data-k="light">Light</button><button data-k="auto">Auto</button></div>
+    <p class="muted small">Username</p>
     <form id="renameForm" class="join"><input id="newName" placeholder="New username" maxlength="20"><button class="cta small">Save</button></form>
-    <button class="ghost" id="signOut">Sign out</button>
+    <button class="ghost danger-t" id="signOut">Log out</button>
   </div>
 </div>
 
