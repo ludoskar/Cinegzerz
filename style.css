@@ -387,3 +387,6 @@ body.kb-open .opps,body.kb-open .zoom-hint{opacity:0}
 .mode.ranked{background:linear-gradient(150deg,#3b2186,#6d28d9)}
 .mode.friends{grid-column:auto;min-height:118px;background:linear-gradient(150deg,#5b1f8a,#a21caf)}
 :root[data-theme=light] .mode.friends{background:linear-gradient(150deg,#7c3aed,#c026d3)}
+/* suggestions show no poster (it would give the answer away) */
+.results .noimg{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--vio2);background:rgba(139,92,246,.15)}
+.results .noimg svg{width:20px;height:20px}

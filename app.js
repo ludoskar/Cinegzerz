@@ -660,7 +660,7 @@ search.addEventListener('input', () => {
       const { results } = await api({ a: 'search', q });
       if (seq !== searchSeq) return;
       lastResults = results;
-      resultsEl.innerHTML = results.length ? results.map((f, i) => `<li data-i="${i}">${f.poster ? `<img src="${esc(f.poster)}" alt="" loading="lazy">` : '<div class="noimg"></div>'}<div><b>${esc(f.title)}</b><span>${f.alt ? esc(f.alt) + ' · ' : ''}${esc((f.genres || []).map((x) => GENRES[x]).filter(Boolean).slice(0, 2).join(' · ') || 'Movie')}</span></div></li>`).join('') : '<li class="hint">No film found</li>';
+      resultsEl.innerHTML = results.length ? results.map((f, i) => `<li data-i="${i}"><div class="noimg"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 9h18M7 5v4M12 5v4M17 5v4" stroke="currentColor" stroke-width="2"/></svg></div><div><b>${esc(f.title)}</b><span>${f.alt ? esc(f.alt) + ' · ' : ''}${esc((f.genres || []).map((x) => GENRES[x]).filter(Boolean).slice(0, 2).join(' · ') || 'Movie')}</span></div></li>`).join('') : '<li class="hint">No film found</li>';
     } catch (e) { resultsEl.innerHTML = `<li class="hint">${esc(e.message)}</li>`; }
   }, 250);
 });
